@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Stemline installer distribution template.
+
+  scripts/build_pkg.sh substitutes these tokens into a staging copy:
+    @VERSION@        project version, e.g. 0.3.0
+    @COMPONENT_ID@   component package identifier
+    @COMPONENT_PKG@  component package filename inside the package-path directory
+    @INSTALL_KB@     approximate installed size in kilobytes
+
+  The product installs ONLY to the system volume:
+    /Library/Audio/Plug-Ins/Components/Stemline.component
+    /Library/Audio/Plug-Ins/VST3/Stemline.vst3
+    /Library/Application Support/Stemline/runtime/
+  There are no installer choices, no installer scripts and no postinstall:
+  Source/AppPaths.cpp resolves the shared runtime itself.
+-->
+<installer-gui-script minSpecVersion="2">
+    <title>Stemline @VERSION@</title>
+    <organization>com.lucianodato.stemline</organization>
+
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+
+    <!-- Both bundles and the native MLX runtime are arm64-only. -->
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+
+    <!-- The prebuilt release installer is compiled on a macOS 15 runner against
+         MLX 0.33.0's macosx_15_0_arm64 wheel (libmlx.dylib minos 15.0) with
+         clang defaulting to deployment target 15.0. Do not advertise an older
+         minimum for the prebuilt package: its helpers and plug-in require
+         macOS 15.0 or later. -->
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="15.0"/>
+        </allowed-os-versions>
+    </volume-check>
+
+    <welcome file="welcome.html"/>
+    <license file="LICENSE.txt"/>
+    <readme file="readme.html"/>
+    <conclusion file="conclusion.html"/>
+
+    <choices-outline>
+        <line choice="default">
+            <line choice="@COMPONENT_ID@"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="@COMPONENT_ID@" visible="false" title="Stemline @VERSION@"
+            description="Stemline ARA Audio Unit and VST3 plug-ins with the native Apple MLX runtime."
+            installKBytes="@INSTALL_KB@">
+        <pkg-ref id="@COMPONENT_ID@"/>
+    </choice>
+
+    <pkg-ref id="@COMPONENT_ID@" version="@VERSION@" onConclusion="none">@COMPONENT_PKG@</pkg-ref>
+</installer-gui-script>

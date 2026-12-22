@@ -1,0 +1,54 @@
+# Build products
+/build/
+/build-*/
+DerivedData/
+*.xcuserstate
+
+# Third-party source checkouts are fetched at pinned revisions by
+# scripts/bootstrap_sources.sh. They are not part of Stemline's git history.
+/vendor/ARA_SDK/
+/vendor/Music-Source-Separation-Training/
+
+# Python bytecode and local test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local inference runtimes and large downloaded weights
+/.venv/
+/.cache/
+/.test-data/
+/models/
+*.ckpt
+*.th
+*.safetensors
+*.onnx
+
+# macOS
+.DS_Store
+*.dSYM/
+
+# Local logs / scratch
+*.log
+/.scratch/
+
+# Local audio media and DAW projects must not be published with the plug-in
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.aiff
+*.aif
+*.rpp
+*.RPP
+
+# Internal QA scratch and evidence (screenshots referenced by README live in
+# docs/images/qa/; raw reports, REAPER projects and job snapshots stay local)
+/qa-work/
+/docs/qa/
+
+# Packaged installer output and checksums
+/dist/
+*.pkg

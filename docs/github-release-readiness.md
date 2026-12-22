@@ -1,0 +1,198 @@
+# GitHub publication and desktop-app readiness record
+
+Audit date: 2026-12-21. Publication update: 2026-12-22. This is an engineering
+checklist and record, not legal advice. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)
+for the provenance inventory, [LICENSE](../LICENSE) for Stemline's own licence,
+and the full-text third-party licences under `resources/licenses/`.
+
+## Short answer
+
+**Source publication:** done. Stemline is published as a public GitHub
+repository at <https://github.com/lucianodato/stemline> on the default branch
+`main`. The ignore rules keep generated, vendored and weight artifacts out of
+git, so the public source surface fits normal git with no Git LFS required.
+Internal QA evidence under `docs/qa/` (and scratch material under `qa-work/`)
+is excluded from the public repository; the seven QA screenshots referenced by
+the README live in `docs/images/qa/`. The initial audit's hard gate—choosing
+and adding a project licence—is closed: Stemline's original code is licensed
+under **GNU AGPLv3**, Copyright (C) 2026 Luciano Dato, with the complete
+licence text in the root [`LICENSE`](../LICENSE).
+
+**Public binary release:** automated by the release workflow. The runtime does
+not need Python to download, convert or separate; downloaded originals are
+converted locally by the installed C++ tool. The workflow builds an Apple
+Silicon installer at `dist/Stemline-<version>-macOS-arm64.pkg` with a matching
+`.sha256` file. The prebuilt installer requires **macOS 15 or newer**: it is
+built on a `macos-15` arm64 runner against MLX 0.33.0's macOS 15 arm64 wheel,
+and the native helpers/`libmlx.dylib` have a minimum OS of 15.0 even though
+CMake's nominal deployment target is 13.0. The installer places the AU and
+VST3 bundles system-wide and the native MLX runtime under
+`/Library/Application Support/Stemline/runtime`. The bundles are ad-hoc signed
+and the installer package is unsigned: **no Developer ID signing or
+notarization is done yet**, so users may need to allow the installer or
+plug-ins in macOS System Settings. No model weights are bundled.
+Redistribution rights for the trained weights are not established, so
+Stemline fetches originals from their publishers at runtime and never ships
+raw or converted checkpoints.
+
+**Still open:** Developer ID signing and notarization of the installed
+payloads (and a signed installer) before presenting a frictionless binary;
+the model-weight redistribution decision for any future bundled or paid
+offering; and confirming the first GitHub Actions run and attached release
+assets after publication. The status of the workflow run itself lives in the
+repository's Actions tab and releases page rather than in this record.
+
+## Repository hygiene
+
+| Item | Status | Notes |
+|---|---|---|
+| Root project licence | **Added: GNU AGPLv3** | Root `LICENSE` is the complete, verbatim GNU Affero General Public License version 3 text, byte-identical to <https://www.gnu.org/licenses/agpl-3.0.txt> (SHA-256 `0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0`); keeping it free of a custom preamble lets GitHub's licence detector identify it as AGPL-3.0. Root `NOTICE` carries Stemline's copyright and licensing statement (Copyright (C) 2026 Luciano Dato). Third-party components keep their own licences; the AGPLv3 does not cover model weights. |
+| JUCE obligation | **Addressed via the AGPLv3 option** | JUCE 8.0.15 is AGPLv3-or-commercial. Stemline uses JUCE under its AGPLv3 open-source option: the combined work is distributed under AGPLv3, the complete corresponding source is the public repository, and the root `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` and third-party texts travel with the source and the packaged runtime. A commercial JUCE licence is the alternative for any distribution that cannot meet the AGPLv3 conditions. |
+| Generated builds and environments | Protected | `.gitignore` excludes `build/`, `build-*`, `.venv/`, `.cache/`, `.test-data/`, local `models/`, logs, bytecode and compiled Python caches. It also excludes packaged installer output (`dist/`, `*.pkg`), local audio media and REAPER projects (`*.wav`, `*.mp3`, `*.m4a`, `*.flac`, `*.aiff`, `*.aif`, `*.rpp`), and the internal QA directories `docs/qa/` and `qa-work/`. |
+| Large weights | Excluded | `*.th`, `*.ckpt`, `*.safetensors` and `*.onnx` are ignored. Converted MLX weights under `build/`, `.test-data/` and Application Support must never be force-added. The release `.pkg` does not contain weights. |
+| Third-party checkouts | Excluded and reproducible | `vendor/ARA_SDK` and `vendor/Music-Source-Separation-Training` are nested git checkouts with their own `.git` metadata. They are ignored in the root repo. `scripts/bootstrap_sources.sh` recreates them; ARA is pinned to `0005c532bb03eb210e7bb490329fc6d7ba1792c7`, MSST to `ab0d74632b7acdaa691070c3f3a0a0ddc1461f99`, and the optional preview patch is applied idempotently. JUCE stays a CMake-pinned FetchContent dependency at `8.0.15`. |
+| Native weight preparation | Implemented | `native/model_convert.cpp` builds the pure-C++ `stemline-model-convert` runtime tool. It needs no Python, PyTorch, NumPy or MLX and reproduces the reference safetensors files (the original three byte-for-byte; the four later models are parity-checked and regenerate deterministically). The installed `ModelManager` launches it automatically after a verified download or when a converted cache is missing, with progress and logged retry diagnostics. The Python converters in `native/` remain developer-only reference fixtures. |
+| Attribution files | Added and updated | Root `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, third-party licence/notice texts under `resources/licenses/`, and native-runtime packaging/installation of those texts. The runtime carries the AGPLv3 text as `licenses/Stemline-AGPL-3.0.txt` and the project statement as `licenses/Stemline-NOTICE.txt`; the installer's license pane shows the AGPLv3 text and the readme pane names the on-disk licence location. |
+| Internal QA evidence | Excluded from the public repo | `docs/qa/` holds internal QA reports, screenshots, REAPER projects and job snapshots and is ignored; `qa-work/` is ignored scratch. The README links only the seven selected QA screenshots copied to `docs/images/qa/`, which are normal public repo content. Local clip, export-folder and project names in the retained screenshots were replaced with generic labels (for example `Untitled clip.wav` and `export-folder`); unreferenced screenshots with local media names were moved out of the public tree. Pristine originals stay under the ignored `docs/qa/unpublished-images/`. |
+| Secrets and private data | No credentials or local media intended | `.venv`, caches, `.test-data`, `docs/qa`, `qa-work`, local audio media and REAPER projects are ignored. The public snapshot was scanned and visually reviewed for credentials, local paths, logs, job directories and personal REAPER project content before publishing; never use `git add -f` to bypass the ignore rules. |
+| CI | Implemented: release workflow | `.github/workflows/release.yml` runs on `release: [published]` and on `workflow_dispatch`. The build job runs on `macos-15` (arm64), installs the pinned MLX 0.33.0 macOS 15 arm64 wheel through Python 3.12 (build-time headers/libs only), bootstraps the pinned sources, builds the AU/VST3 bundles and eight fast native test binaries (via `STEMLINE_BUILD_TESTS=ON`), runs those eight tests (engine, stem files, mixdown, waveform, model sources, original playback, rendered mixdowns, separation job), then runs the fast Python guard suites (`tests.test_ensemble`, `tests.test_catalog`, `tests.test_worker_protocol`, `tests.test_waveform_envelopes`, `tests.test_packaged_runtime`; 33 tests, numpy only, no torch/MLX/weights; the packaged-runtime guards now include the system-wide release runtime fallback and AGPLv3 licence/notice shipping in the runtime and installers), builds the native helpers, stages the runtime with licences, builds the `.pkg` and its `.sha256`, verifies the checksum and payload (AGPLv3 text present, no weights), and uploads the `Stemline-<version>-macOS-arm64` Actions artifact. On a published release, a follow-up `ubuntu-latest` job re-checks the checksum and attaches both files with `gh release upload --clobber`. It is a release pipeline, not a pull-request matrix; the weights-/GPU-dependent native parity suite (`tests.test_native_mlx`) and Python MLX-reference suite (`tests.test_mlx_backend`) remain opt-in and local. The first GitHub Actions execution and its results are tracked by the Lead in the Actions tab. |
+| Release automation | Implemented: ad-hoc signed `.pkg` | `scripts/build_pkg.sh` produces `dist/Stemline-<version>-macOS-arm64.pkg` and `dist/Stemline-<version>-macOS-arm64.pkg.sha256`; the version comes from `project(Stemline VERSION ...)` in `CMakeLists.txt` (currently 0.3.0, runtime 0.4.0-native). A release tag must match `v<version>` or `<version>`. The package installs the AU and VST3 under `/Library/Audio/Plug-Ins/` and the native runtime under `/Library/Application Support/Stemline/runtime` (including `licenses/` and `manifest.json`), with no installer choices, no post-install scripts and no weights. The prebuilt package requires **macOS 15 or newer** on Apple Silicon because it links MLX 0.33.0's macOS 15 arm64 wheel (native helpers/`libmlx` minimum OS 15.0; CMake's nominal deployment target remains 13.0). The bundles are ad-hoc signed only and the product archive is not Developer ID signed or notarized. Optional `STEMLINE_CODESIGN_IDENTITY` / `STEMLINE_INSTALLER_IDENTITY` hooks exist for a future signed build but are not configured in CI. There is no Sparkle/update feed and no standalone desktop app. |
+
+A fresh clone will contain Stemline-authored code, tests, docs, scripts,
+embedded configs and licence notices only. It will not contain the ignored
+third-party checkouts, weights or internal QA evidence. To build locally:
+
+```bash
+scripts/bootstrap_sources.sh       # pinned ARA SDK + optional Python reference fork
+scripts/package_backend.sh         # stages MLX 0.33.0 headers/libs for the native build (and the optional Python reference runtime)
+scripts/build_native_mlx.sh        # native MLX helpers and C++ model converter from source
+scripts/build_plugin.sh            # fetches pinned JUCE 8.0.15 into build/
+scripts/package_native_runtime.sh  # stages build/StemlineNativeRuntime with licences
+scripts/install_local.sh           # native-only per-user install; Python is not copied by default
+# or, to build the release installer from the local build products:
+scripts/build_pkg.sh               # writes dist/Stemline-<version>-macOS-arm64.pkg (+ .sha256)
+```
+
+`scripts/build_native_mlx.sh` needs MLX 0.33.0 headers and libraries; by
+default it reads them from `build/StemlineRuntime/app/site-packages/mlx` as
+staged by `scripts/package_backend.sh`, or from `STEMLINE_MLX_ROOT` when set.
+The release workflow installs MLX 0.33.0's macOS 15 arm64 wheel into
+`build/mlx-python` with pip, for build-time headers and libraries only, rather
+than building the optional Python runtime. `scripts/install_local.sh` stages the native-only
+runtime (~245 MB of helpers, converter and MLX/Metal libraries) under
+`~/Library/Application Support/Stemline/runtime`; it does not copy Python or
+pre-converted weights. The in-tree `build/StemlineRuntime` Python payload is
+only for the optional developer/Python reference path, not for the installed
+product.
+
+The installer no longer copies converted weights from `build/`. After a user
+downloads and verifies an original checkpoint, the installed plug-in runs
+`stemline-model-convert` locally and emits `native.safetensors` beside it.
+Converted files are machine-local caches/derivatives, not source or release
+assets.
+
+## Model-weight position
+
+The catalog contains seven third-party trained models. Their code lineages
+being MIT (or otherwise permissive) does not by itself prove that the
+parameter files may be redistributed or bundled commercially. Details and
+source URLs are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+Practical policy for the public repository and current release artifacts:
+
+1. Publish downloader/converter source and the original publisher URLs.
+2. Do not commit or attach raw or converted weights; keep `.gitignore`
+   protection and never bypass it for a release. The current release `.pkg`
+   contains no weights.
+3. A future release that bundles or mirrors weights would need documented
+   redistribution permission for each model. The BS-RoFormer Vocals source
+   repository exposed no licence in this audit and the MDX23C DrumSep mirror
+   states no upstream weight licence, so those need the most scrutiny.
+4. Keep the catalogue's existing “verify upstream terms” labels until that
+   review closes. The AGPLv3 chosen for Stemline's original code does not
+   grant rights to any third-party weights.
+
+## Publication checklist
+
+State at the 2026-12-22 publication update; the owner/Lead handles git and
+GitHub operations.
+
+1. **Licence — done.** AGPLv3 chosen for Stemline's original code, Copyright
+   (C) 2026 Luciano Dato; full text in root `LICENSE`, project statement in
+   root `NOTICE`; JUCE 8.0.15 used under the AGPLv3 open-source option.
+   `README.md` and `THIRD_PARTY_NOTICES.md`
+   describe the same position. A commercial JUCE licence remains the
+   alternative if a future distribution cannot comply with AGPLv3.
+2. **Naming and description — done.** Repository `lucianodato/stemline`,
+   described as local, Apple Silicon stem separation inside your DAW. The
+   README presents Stemline as an independent project and does not imply
+   endorsement by Meta, Apple, Celemony or the model publishers.
+3. **Repository — public on `main`.** The owner creates the public GitHub
+   repository, reviews `git status` and the file list, commits and pushes.
+   Pushing needs the owner's GitHub account/authentication and is handled
+   outside this record.
+4. **Binary releases — ad-hoc only.** The release workflow produces the
+   installer described above. Before promoting a frictionless public binary,
+   replace ad-hoc signatures with Developer ID signing and notarization,
+   confirm the installer still carries `LICENSE`, `THIRD_PARTY_NOTICES.md`
+   and the third-party texts, and keep weights out of the archive. The
+   installed converter prepares the user's own downloaded originals locally;
+   the publisher URLs and appended terms labels still need a final review
+   before a future release bundles anything.
+5. **After the first release — verify and update.** Confirm the GitHub
+   Actions run succeeded, that the release carries the `.pkg` and `.sha256`
+   assets, and that a clean Apple Silicon Mac can install from the release
+   and download a model in the plug-in. Record the outcome here.
+
+## Desktop app: feasible, with a clear reuse boundary
+
+Yes. The expensive part—the separation engines—is already a set of standalone
+native command-line helpers that read WAV and emit stem WAVs plus JSON
+events. A standalone macOS Apple Silicon app can call exactly the same
+installed helpers and the native model converter; it does not need REAPER,
+ARA or Python. It would not be a Windows/Intel app without separate backends,
+because MLX Metal and the bundled runtime are arm64 macOS only.
+
+What is reusable now:
+
+- **Model library/downloader:** `ModelManager`, `ModelCatalog`, pinned configs,
+  SHA-256 verification, progress and cancellation.
+- **Job orchestration:** `SeparationJob` is a JUCE thread, not an ARA class. It
+  already accepts a `juce::AudioFormatReader`; a desktop document can supply a
+  reader for a file the user dropped instead of an ARA source reader.
+- **Result handling and state:** `RenderCache`, `WaveformOverview`, `Session`
+  mixer atomics/mute/solo/original A/B, final-waveform publication and export.
+- **Native engines and protocol:** the native model helpers, resampling, live
+  partial envelopes, progress events and manifest validation.
+
+What is plug-in-specific and needs desktop work:
+
+- **UI binding:** `StemlineAudioProcessorEditor` is constructed around
+  `StemlineAudioProcessor`. The painting/editor implementation should be
+  refactored behind a small controller/session interface so both the plug-in
+  and a desktop window can host it, or a new desktop editor can reuse the
+  drawing components.
+- **Document lifecycle:** open/drop audio, recent files, save/load desktop
+  projects, cancel/close cleanup and choosing where exports go. ARA archive
+  persistence is replaced by ordinary files plus Stemline state.
+- **Playback:** add a standalone JUCE audio device/transport source that
+  renders the original or cached stems through the same mixer rules. The ARA
+  playback renderer itself is host-timeline code and should not be embedded
+  as-is.
+- **Desktop packaging:** a `juce_add_gui_app` CMake target, app icon and
+  metadata, runtime helpers embedded under `Contents/`, hardened-runtime
+  signing with MLX dylibs/Metal resources, notarization and a `.dmg`/`.pkg`.
+  Developer ID direct distribution is a more natural first target than the
+  Mac App Store sandbox.
+
+Suggested sequence:
+
+1. **MVP:** standalone file-to-stems app on Apple Silicon: drop/select a WAV,
+   choose/download a model, separate with live waveforms and progress, open
+   the output folder, then add in-app auditioning/mixer.
+2. **Polish:** shared editor refactor, drag-and-drop/multi-file queue, saved
+   sessions, accessibility, cancellation and long-track memory work.
+3. **Distribution:** notarized app with bundled native runtime, licences and
+   model-terms policy, then optional in-app updates.
+
+This is a feasible follow-on project rather than a small toggle on the VST3,
+but the engines, model management and result model are already in place.

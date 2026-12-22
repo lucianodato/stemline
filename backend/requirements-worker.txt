@@ -1,0 +1,12 @@
+# Minimal dependencies for Stemline's native MLX worker.
+# Tested with CPython 3.12.12 on macOS arm64 (Apple M4, 16 GB unified memory).
+# The fork's checkpoint loaders use torch.load for unpickling only; inference
+# itself runs through mlx / mlx-metal. No PyTorch compute backend is used.
+mlx==0.33.0
+torch==2.16.0
+numpy==2.5.5
+PyYAML==6.0.5
+soundfile==0.14.0
+librosa==1.0.1
+soxr==1.2.0
+tqdm==4.70.2

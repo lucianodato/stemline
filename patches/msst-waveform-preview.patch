@@ -1,0 +1,91 @@
+diff --git a/utils/mlx_engine.py b/utils/mlx_engine.py
+index f100623..6e59d27 100644
+--- a/utils/mlx_engine.py
++++ b/utils/mlx_engine.py
+@@ -10,7 +10,7 @@ import os
+ import sys
+ import time
+ import platform
+-from typing import Dict, Any, Tuple, Optional, Union, List
++from typing import Callable, Dict, Any, Tuple, Optional, Union, List
+ import numpy as np
+ 
+ try:
+@@ -171,6 +171,8 @@ def demix_mlx(
+     pbar: bool = False,
+     chunk_size: Optional[int] = None,
+     overlap: Optional[int] = None,
++    preview_callback: Optional[Callable[[Dict[str, np.ndarray], int, int], None]] = None,
++    preview_stride: int = 1,
+ ) -> Dict[str, np.ndarray]:
+     """
+     Performs audio source separation with Apple MLX hardware acceleration.
+@@ -183,6 +185,13 @@ def demix_mlx(
+         pbar: Whether to display a tqdm progress bar.
+         chunk_size: Optional custom chunk size in samples.
+         overlap: Overlap factor (e.g. 2, 4, 8).
++        preview_callback: Optional Stemline waveform hook. After a chunk is
++            accumulated it receives (partial_stems, covered_samples,
++            total_samples), where each partial stem is float32 with shape
++            (channels, covered_samples) in the original unpadded timeline.
++            The returned estimates are unchanged.
++        preview_stride: Emit at most one preview every N processed chunks;
++            the final chunk is always emitted. Ignored without a callback.
+ 
+     Returns:
+         Dict mapping stem names (e.g. 'vocals', 'drums', 'bass', 'other') to separated waveforms (numpy arrays).
+@@ -241,6 +250,8 @@ def demix_mlx(
+     windowing_array = _get_windowing_array_np(eff_chunk_size, fade_size)
+ 
+     i = 0
++    chunk_index = 0
++    preview_stride = max(1, int(preview_stride))
+     progress = tqdm(total=total_len, desc="Processing MLX chunks", leave=False) if pbar else None
+ 
+     while i < total_len:
+@@ -281,6 +292,27 @@ def demix_mlx(
+         result[..., i:i + chunk_len] += out_chunk[..., :chunk_len] * w_slice
+         counter[..., i:i + chunk_len] += w_slice
+ 
++        # Optional live waveform preview. The accumulator already contains the
++        # overlap-weighted predictions of every completed chunk, so dividing
++        # by the weights accumulated so far yields a valid partial estimate
++        # without running the model again. Expose only the original range.
++        if preview_callback is not None:
++            covered_end = min(i + chunk_len, total_len)
++            covered_samples = max(0, min(length_init, covered_end - border))
++            is_final_chunk = i + eff_chunk_size >= total_len
++            if covered_samples > 0 and (chunk_index % preview_stride == 0 or is_final_chunk):
++                start = border
++                end = start + covered_samples
++                weights = np.maximum(counter[..., start:end], 1e-7)
++                partial = result[..., start:end] / weights
++                preview_callback(
++                    {name: np.ascontiguousarray(partial[idx], dtype=np.float32)
++                     for idx, name in enumerate(instruments)},
++                    int(covered_samples),
++                    int(length_init),
++                )
++
++        chunk_index += 1
+         i += step
+         if progress:
+             progress.update(step)
+@@ -313,6 +345,8 @@ def bigshifts_wrapper_mlx(
+     bigshifts: int = 1,
+     chunk_size: Optional[int] = None,
+     overlap: Optional[int] = None,
++    preview_callback: Optional[Callable[[Dict[str, np.ndarray], int, int], None]] = None,
++    preview_stride: int = 1,
+ ) -> Dict[str, np.ndarray]:
+     """BigShifts wrapper for MLX inference with multi-shift averaging."""
+     if bigshifts <= 1:
+@@ -324,6 +358,8 @@ def bigshifts_wrapper_mlx(
+             pbar=pbar,
+             chunk_size=chunk_size,
+             overlap=overlap,
++            preview_callback=preview_callback,
++            preview_stride=preview_stride,
+         )
+ 
+     from tqdm.auto import tqdm

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stemline @VERSION@ installation notes</title>
+</head>
+<body>
+<h1>Stemline @VERSION@ installation notes</h1>
+
+<h2>Requirements</h2>
+<p>An Apple&nbsp;silicon Mac (arm64) running macOS 15.0 (Sequoia) or later. The packaged native helpers are built against MLX 0.33.0's macOS 15 arm64 wheel, so they do not run on older macOS versions.</p>
+
+<h2>What this installer installs</h2>
+<p>Everything is installed system-wide, for all users of this Mac:</p>
+<ul>
+    <li><code>/Library/Audio/Plug-Ins/Components/Stemline.component</code> &mdash; Audio Unit (ARA) plug-in</li>
+    <li><code>/Library/Audio/Plug-Ins/VST3/Stemline.vst3</code> &mdash; VST3 (ARA) plug-in</li>
+    <li><code>/Library/Application Support/Stemline/runtime/</code> &mdash; the native Apple MLX separation runtime:
+        <ul>
+            <li><code>app/native/bin/</code> &mdash; five native MLX helpers and the local model converter: <code>stemline-mlx-native</code>, <code>stemline-mlx-scnet</code>, <code>stemline-mlx-htdemucs</code>, <code>stemline-mlx-mdx23c</code>, <code>stemline-mlx-melband</code>, <code>stemline-model-convert</code></li>
+            <li><code>app/native/lib/</code> &mdash; <code>libmlx.dylib</code>, <code>libjaccl.dylib</code>, <code>mlx.metallib</code></li>
+            <li><code>licenses/</code> &mdash; Stemline's AGPLv3 licence, third-party notices and third-party licence texts</li>
+            <li><code>manifest.json</code> &mdash; runtime manifest</li>
+        </ul>
+    </li>
+</ul>
+
+<h2>Models are downloaded separately</h2>
+<p>No model weights are bundled in this installer or in the runtime. The first time you select a model, Stemline downloads the original checkpoint from its publisher after you confirm it, verifies its size and SHA-256, and converts it locally on your Mac with <code>stemline-model-convert</code>. Downloaded originals and converted weights live per user under <code>~/Library/Application Support/Stemline/models</code>. An internet connection is needed the first time each model is used.</p>
+
+<h2>Which runtime the plug-in uses</h2>
+<p>Stemline resolves its runtime in this order:</p>
+<ol>
+    <li>The <code>STEMLINE_RUNTIME_DIR</code> environment variable, if set during development.</li>
+    <li><code>~/Library/Application Support/Stemline/runtime</code>, if that per-user directory exists (for example after running <code>scripts/install_local.sh</code>). A per-user runtime takes precedence over this system-wide installation.</li>
+    <li><code>/Library/Application Support/Stemline/runtime</code>, installed by this package.</li>
+</ol>
+<p>To use the system-wide runtime after previously installing a per-user one, remove <code>~/Library/Application Support/Stemline/runtime</code> (and restart your DAW). Your models and other user data are kept separately.</p>
+
+<h2>Licences</h2>
+<p>Stemline's original code and compiled plug-in are licensed under the GNU Affero General Public License, version 3, Copyright (C) 2026 Luciano Dato. The full AGPLv3 text is shown in the previous pane and is installed at <code>/Library/Application Support/Stemline/runtime/licenses/Stemline-AGPL-3.0.txt</code>. The project copyright and licensing statement is installed alongside it as <code>Stemline-NOTICE.txt</code>.</p>
+<p><code>/Library/Application Support/Stemline/runtime/licenses/THIRD_PARTY_NOTICES.md</code> lists the third-party components and their terms; the accompanying licence texts cover MLX, the Celemony ARA SDK, MSST, Demucs, SCNet and mlx-audio-separator. Third-party components remain under their own licences. Trained model weights are not distributed with Stemline and are not licensed under the AGPL.</p>
+
+<h2>Uninstall</h2>
+<p>Quit your DAW, then delete <code>/Library/Audio/Plug-Ins/Components/Stemline.component</code>, <code>/Library/Audio/Plug-Ins/VST3/Stemline.vst3</code> and <code>/Library/Application Support/Stemline</code>. Your downloaded models and other per-user data under <code>~/Library/Application Support/Stemline</code> are not removed by the installer; delete that folder too if you want to reclaim the space.</p>
+
+<h2>Signing and Gatekeeper</h2>
+<p>Stemline's automatic builds use ad-hoc plug-in signatures and an installer package that is not Developer ID signed or notarized by Apple. Gatekeeper may therefore warn when you open this installer on another Mac; if macOS blocks it, allow it under System&nbsp;Settings &gt; Privacy&nbsp;&amp;&nbsp;Security. Developer ID signed and notarized builds are not yet provided.</p>
+</body>
+</html>

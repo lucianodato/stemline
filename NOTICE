@@ -1,0 +1,11 @@
+Stemline
+Copyright (C) 2026 Luciano Dato
+
+Stemline's original source code and the compiled Stemline plug-in are
+licensed under the GNU Affero General Public License, version 3 (AGPLv3).
+The complete, unmodified license text is in the root LICENSE file.
+
+Third-party components remain under their own licenses; see
+THIRD_PARTY_NOTICES.md. Trained model weights are downloaded separately
+from their publishers, are not distributed with Stemline, and are not
+licensed under the AGPL.

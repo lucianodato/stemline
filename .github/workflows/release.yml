@@ -1,0 +1,283 @@
+name: Release installer
+
+# Publishing a GitHub release builds, tests and packages Stemline, uploads the
+# installer as a workflow artifact, and attaches the .pkg + .sha256 to that
+# release. workflow_dispatch runs the same build and uploads the artifact only;
+# it never creates or modifies a release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# Least privilege by default. Only the `release` job may write release assets.
+permissions:
+  contents: read
+
+# Never cancel a release build in progress: a cancelled run could leave a
+# half-uploaded release. workflow_dispatch runs for the same ref queue instead.
+concurrency:
+  group: stemline-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Pinned to the MLX release that ships the macOS 15 arm64 wheel used to build
+  # Stemline's native helpers. The helpers link libmlx/libjaccl and embed no
+  # Python; Python is only a build-time way to fetch the pinned wheel.
+  MLX_VERSION: "0.33.0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build, test and package (macOS 15 arm64)
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact-name: ${{ steps.version.outputs.artifact_name }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify Apple silicon runner and toolchain
+        run: |
+          set -euo pipefail
+          uname -a
+          sw_vers
+          arch="$(uname -m)"
+          if [[ "$arch" != "arm64" ]]; then
+            echo "::error::Expected an arm64 runner, got '$arch'."
+            exit 1
+          fi
+          clang++ --version | head -n 1
+          cmake --version | head -n 1
+          ninja --version
+
+      - name: Resolve and validate version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          # Single source of truth: project(Stemline VERSION ...) in CMakeLists.txt.
+          version="$(sed -nE 's/^[[:space:]]*project\(Stemline[[:space:]]+VERSION[[:space:]]+([^ )]+).*/\1/p' CMakeLists.txt | head -n 1)"
+          if [[ -z "$version" ]]; then
+            echo "::error::Could not read project(Stemline VERSION ...) from CMakeLists.txt."
+            exit 1
+          fi
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+            echo "::error::CMake project version '$version' is not a numeric X.Y or X.Y.Z version."
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == "release" ]]; then
+            tag="${RELEASE_TAG:-}"
+            # Accept v0.3.0 or 0.3.0. The packaged version is always the CMake
+            # version, so the tag must match it (no suffixes or other versions).
+            if [[ "$tag" != "v$version" && "$tag" != "$version" ]]; then
+              echo "::error::Release tag '$tag' does not match the CMakeLists.txt project version '$version'. Publish the release from tag v$version (or $version) and re-run."
+              exit 1
+            fi
+            echo "Release tag '$tag' matches CMake project version $version."
+          else
+            echo "workflow_dispatch: building version $version from ${GITHUB_REF:-selected ref}; only the Actions artifact will be produced."
+          fi
+          artifact_name="Stemline-${version}-macOS-arm64"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$artifact_name" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python 3.12 for the MLX wheel
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          architecture: arm64
+
+      - name: Install pinned MLX 0.33.0 wheels (build-time only)
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 - <<'PY'
+          import platform
+          print("Python machine:", platform.machine(), "macOS:", platform.mac_ver()[0])
+          assert platform.machine() == "arm64", "expected an arm64 Python on the Apple silicon runner"
+          PY
+          # Pin the target platform explicitly so pip can only select the
+          # macosx_15_0_arm64 wheels (libmlx.dylib has minos 15.0). --no-deps
+          # avoids numpy/scipy: only include/ and lib/ are needed at build time.
+          # build/mlx-python is ignored by git and is not part of the installer.
+          python3 -m pip install --disable-pip-version-check --no-cache-dir \
+            --only-binary=:all: --no-deps \
+            --platform macosx_15_0_arm64 --python-version 3.12 \
+            --implementation cp --abi cp312 \
+            --target build/mlx-python \
+            "mlx==${MLX_VERSION}" "mlx-metal==${MLX_VERSION}"
+          mlx_root="$PWD/build/mlx-python/mlx"
+          for required in include/mlx/mlx.h lib/libmlx.dylib lib/libjaccl.dylib lib/mlx.metallib; do
+            if [[ ! -f "$mlx_root/$required" ]]; then
+              echo "::error::Pinned MLX wheel did not provide $mlx_root/$required"
+              ls -la "$mlx_root" "$mlx_root/lib" || true
+              exit 1
+            fi
+          done
+          /usr/bin/lipo -archs "$mlx_root/lib/libmlx.dylib"
+          echo "STEMLINE_MLX_ROOT=$mlx_root" >> "$GITHUB_ENV"
+
+      - name: Fetch pinned ARA SDK and MSST sources
+        run: |
+          set -euo pipefail
+          scripts/bootstrap_sources.sh
+
+      - name: Build AU/VST3 bundles and fast native tests
+        env:
+          # Forwarded to CMake as -DSTEMLINE_BUILD_TESTS=ON by build_plugin.sh.
+          STEMLINE_BUILD_TESTS: "ON"
+          # Standard GitHub-hosted arm64 runners have few cores and limited RAM;
+          # keep parallel C++ compilation modest.
+          STEMLINE_BUILD_JOBS: "3"
+        run: |
+          set -euo pipefail
+          scripts/build_plugin.sh
+
+      - name: Run fast native engine tests (no weights or GPU required)
+        run: |
+          set -euo pipefail
+          tests=(
+            stemline_engine_tests
+            stemline_stem_files_tests
+            stemline_mixdown_tests
+            stemline_waveform_tests
+            stemline_model_sources_tests
+            stemline_original_playback_tests
+            stemline_rendered_mixdowns_tests
+            stemline_separation_job_tests
+          )
+          for test_bin in "${tests[@]}"; do
+            if [[ ! -x "build/${test_bin}" ]]; then
+              echo "::error::Expected test binary build/${test_bin} was not built."
+              exit 1
+            fi
+            echo "::group::${test_bin}"
+            "./build/${test_bin}"
+            echo "::endgroup::"
+          done
+
+      - name: Run fast Python tests (numpy only; no torch, MLX or weights)
+        run: |
+          set -euo pipefail
+          # Separate from the MLX wheel target: the Python guards only need
+          # numpy. test_ensemble exercises build/stemline_engine_tests, built
+          # above with STEMLINE_BUILD_TESTS=ON; the installed-runtime guard in
+          # tests.test_packaged_runtime skips itself when no runtime is installed.
+          python3 -m pip install --disable-pip-version-check --no-cache-dir \
+            --only-binary=:all: --no-deps \
+            --target build/test-python numpy==2.5.5
+          PYTHONPATH="$PWD/build/test-python" python3 -m unittest \
+            tests.test_ensemble \
+            tests.test_catalog \
+            tests.test_worker_protocol \
+            tests.test_waveform_envelopes \
+            tests.test_packaged_runtime -v
+
+      - name: Build native MLX helpers
+        run: |
+          set -euo pipefail
+          scripts/build_native_mlx.sh
+          for helper in stemline-mlx-native stemline-mlx-scnet stemline-mlx-htdemucs stemline-mlx-mdx23c stemline-mlx-melband stemline-model-convert; do
+            test -x "build/native/bin/${helper}"
+          done
+          test -f build/native/lib/libmlx.dylib
+          test -f build/native/lib/libjaccl.dylib
+          test -f build/native/lib/mlx.metallib
+
+      - name: Stage native runtime with licences and manifest
+        run: |
+          set -euo pipefail
+          scripts/package_native_runtime.sh
+
+      - name: Build macOS installer package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          scripts/build_pkg.sh --version "$VERSION" --output-dir dist
+
+      - name: Verify installer checksum and payload listing
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          pkg="dist/Stemline-${VERSION}-macOS-arm64.pkg"
+          ( cd dist && shasum -a 256 -c "Stemline-${VERSION}-macOS-arm64.pkg.sha256" )
+          /usr/sbin/pkgutil --payload-files "$pkg" > build/pkg-payload-files.txt
+          # ._* entries are AppleDouble metadata for extended attributes (for
+          # example com.apple.provenance); they are not installed as files.
+          echo "Payload entries: $(wc -l < build/pkg-payload-files.txt | tr -d ' ') (including AppleDouble metadata)"
+          grep -q 'runtime/licenses/Stemline-AGPL-3.0.txt' build/pkg-payload-files.txt
+          grep -q 'runtime/licenses/Stemline-NOTICE.txt' build/pkg-payload-files.txt
+          grep -q 'runtime/app/native/bin/stemline-mlx-native' build/pkg-payload-files.txt
+          if grep -Eq 'models/|\.(safetensors|ckpt|onnx|pt|pth|th|gguf|ggml)$' build/pkg-payload-files.txt; then
+            echo "::error::Installer payload unexpectedly contains model weights or a models directory."
+            exit 1
+          fi
+          # The installer is unsigned by default; log the signature state without failing.
+          /usr/sbin/pkgutil --check-signature "$pkg" || true
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.version.outputs.artifact_name }}
+          path: |
+            dist/Stemline-${{ steps.version.outputs.version }}-macOS-arm64.pkg
+            dist/Stemline-${{ steps.version.outputs.version }}-macOS-arm64.pkg.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Attach installer to GitHub release
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download installer artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Stemline-${{ needs.build.outputs.version }}-macOS-arm64
+          path: dist
+
+      - name: Verify checksum before publishing
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l
+          shasum -a 256 -c "Stemline-${VERSION}-macOS-arm64.pkg.sha256"
+
+      - name: Attach .pkg and .sha256 to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          pkg="dist/Stemline-${VERSION}-macOS-arm64.pkg"
+          sha="${pkg}.sha256"
+          test -f "$pkg"
+          test -f "$sha"
+          test -n "$TAG"
+          # --clobber makes re-running a release build replace the previous assets.
+          gh release upload "$TAG" "$pkg" "$sha" --repo "$GH_REPO" --clobber
+          echo "Attached to release $TAG:"
+          gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '.assets[].name'
