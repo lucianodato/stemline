@@ -4,7 +4,9 @@
 
 Stemline is a macOS ARA plug-in (Audio Unit and VST3) that separates an audio clip into stems on your Mac's GPU, right on the DAW timeline. Pick a model inside the plug-in, download it, separate the clip, then balance, compare, drag stems into the DAW or export WAVs. Everything runs locally: no Python installation, no cloud service and no account.
 
-![Stemline's track surface running as a VST3 ARA effect in REAPER 7.86](docs/images/stemline-unified-tracks.webp)
+![Stemline's track surface running as a VST3 ARA effect in REAPER 7.86](docs/images/stemline-overview.webp)
+
+*Stemline as a VST3 ARA effect in REAPER 7.86: an Ensemble 50/50 blend of HTDemucs 4 and SCNet Small on a 5-second synthetic clip, restored from cache. The blue marker is the parked edit position.*
 
 > **Status:** early-stage open-source prototype, version **0.3.0**, licensed **AGPLv3**. The VST3 route is tested in REAPER 7.86 on Apple Silicon. Release installers require **macOS 15 or newer** and are currently **unsigned and not notarized**.
 
