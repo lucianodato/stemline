@@ -1040,7 +1040,7 @@ process was left running after the job completed.
 **Tests.** `tests/test_native_mlx.py` gained isolated time-decoder tests for all
 four layers, a complete cross-transformer parity test, a complete hybrid
 forward parity test, the native MLX job contract test and a native-versus-
-Python `demix_mlx` parity regression. At this HTDemucs milestone the opt-in native suite contained **31 tests**, all passing, while the then-existing fast non-GPU suite had **17/17** passing. Current suite counts are maintained in [README.md](../README.md#tests-and-developer-commands).
+Python `demix_mlx` parity regression. At this HTDemucs milestone the opt-in native suite contained **31 tests**, all passing, while the then-existing fast non-GPU suite had **17/17** passing. Detailed test notes are in the [development log](development-log.md#tests-and-developer-commands).
 
 **Remaining limits.** This completes the HTDemucs native MLX implementation and
 its installed product path; it is still an engineering prototype, not a sound
@@ -1175,7 +1175,7 @@ monotonic progress, counts and payload bytes, and requires exact SHA-256
 equality with the reference safetensors. The native opt-in suite is now
 **32 tests**, all passing in about 45 s; the fast non-GPU suite remains
 **17/17**, including installed converter/runtime guards. These milestone
-counts are historical; current counts are in the README. Stemline's original
+counts are historical; detailed test notes are in the [development log](development-log.md#tests-and-developer-commands). Stemline's original
 code is now licensed under AGPLv3 (see [LICENSE](../LICENSE)), which does not
 grant model redistribution rights; the weights remain local upstream downloads
 processed on the user's machine.
@@ -1337,8 +1337,8 @@ adopting the ggml runtime. Full details are in
   the four-stem ensemble. The new tab has not been driven through the REAPER
   GUI.
 - At this MDX23C milestone the opt-in native suite had 44 tests (the previous
-  38 plus six MDX23C tests) and passed in about 117 s on the M4. Current counts
-  are maintained in [README.md](../README.md#tests-and-developer-commands).
+  38 plus six MDX23C tests) and passed in about 117 s on the M4. Detailed test
+  notes are in the [development log](development-log.md#tests-and-developer-commands).
 
 ## MelBand RoFormer restoration backend
 

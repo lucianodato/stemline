@@ -146,8 +146,8 @@ Measured native job on the 5 s synthetic stereo clip (44.1 kHz source to 48 kHz)
   source plus six lanes. This was not driven through the REAPER GUI.
 
 At this MDX23C milestone the opt-in native suite grew from 38 to **44 tests**;
-all 44 passed in about 117 s on the M4 (current suite counts are maintained in
-[README.md](../README.md#tests-and-developer-commands)). The six new tests cover the converter, one-chunk forward
+all 44 passed in about 117 s on the M4 (detailed test counts at the time of
+writing are in the [development log](development-log.md#tests-and-developer-commands)). The six new tests cover the converter, one-chunk forward
 parity, short-clip separation, five-second 13-chunk reflected overlap-add,
 job events/manifest/six stems, and named model-rate stems against PyTorch.
 
