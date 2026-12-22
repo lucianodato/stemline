@@ -23,9 +23,12 @@ not need Python to download, convert or separate; downloaded originals are
 converted locally by the installed C++ tool. The workflow builds an Apple
 Silicon installer at `dist/Stemline-<version>-macOS-arm64.pkg` with a matching
 `.sha256` file. The prebuilt installer requires **macOS 15 or newer**: it is
-built on a `macos-15` arm64 runner against MLX 0.33.0's macOS 15 arm64 wheel,
-and the native helpers/`libmlx.dylib` have a minimum OS of 15.0 even though
-CMake's nominal deployment target is 13.0. The installer places the AU and
+explicitly targeted at macOS 15.0 and linked against MLX 0.33.0's macOS 15
+arm64 wheel, and the native helpers/`libmlx.dylib` have a minimum OS of 15.0
+even though CMake's nominal deployment target is 13.0. The build job defaults
+to GitHub-hosted `macos-15`; the verification runs described below used the
+workflow's self-hosted override because hosted macOS jobs were queued and
+cancelled at publication time. The installer places the AU and
 VST3 bundles system-wide and the native MLX runtime under
 `/Library/Application Support/Stemline/runtime`. The bundles are ad-hoc signed
 and the installer package is unsigned: **no Developer ID signing or
@@ -38,9 +41,52 @@ raw or converted checkpoints.
 **Still open:** Developer ID signing and notarization of the installed
 payloads (and a signed installer) before presenting a frictionless binary;
 the model-weight redistribution decision for any future bundled or paid
-offering; and confirming the first GitHub Actions run and attached release
-assets after publication. The status of the workflow run itself lives in the
-repository's Actions tab and releases page rather than in this record.
+offering; observing a GitHub-hosted `macos-15` run complete (the configured
+default, but hosted macOS jobs did not start during publication); and a
+clean-Mac install plus in-DAW smoke test from the release `.pkg`.
+
+## First publication verification (2026-12-22)
+
+- **Repository:** public at <https://github.com/lucianodato/stemline>, default
+  branch `main`; GitHub detects the root licence as **AGPL-3.0**. Source is
+  committed and pushed; internal QA evidence and local media are excluded.
+- **Workflow, artifact-only:** [Release installer run
+  51161691607](https://github.com/lucianodato/stemline/actions/runs/51161691607)
+  (`workflow_dispatch`, success). It built the AU/VST3 bundles and six native
+  helpers, passed all eight native test binaries and 33 fast Python tests, and
+  uploaded the Actions artifact `Stemline-0.3.0-macOS-arm64`
+  (54,126,150 bytes). Downloaded artifact verified: `.sha256` OK
+  (`7ad0eacddf8ea8485a8bdc7886ff370aadb927260d9aed2863367f7066181f0d`);
+  29 real payload files; every Mach-O payload binary reports minimum macOS
+  **15.0**; both bundles pass `codesign --verify --deep --strict` (ad-hoc);
+  the `.pkg` is unsigned; AGPL text and `NOTICE` match the repository;
+  licences are present; no weights or models are included.
+- **Workflow, published release:** [Release installer run
+  51163526254](https://github.com/lucianodato/stemline/actions/runs/51163526254)
+  (`release: published`, success). The build job produced the artifact and the
+  `ubuntu-latest` follow-up job re-verified its checksum and attached both
+  files to the pre-release [Stemline
+  v0.3.0](https://github.com/lucianodato/stemline/releases/tag/v0.3.0).
+  Downloaded release assets verified: `Stemline-0.3.0-macOS-arm64.pkg`
+  (54,513,715 bytes) matches its `.sha256`
+  (`3372b564b4540188add4d4fb07289beb83c1e5191ee4ec0b8f0ed08c8d82027c`);
+  the same payload checks above hold (29 files, all Mach-O payloads minimum
+  macOS 15.0, unsigned package, ad-hoc bundles, AGPL/`NOTICE`/third-party
+  notices included, no weights/models).
+- **Runner note:** at publication time, GitHub-hosted macOS jobs on every
+  available label stayed queued for more than 15 minutes and were cancelled
+  without a runner being assigned, while `ubuntu-latest` started normally.
+  Both successful runs therefore used a temporary self-hosted Apple Silicon
+  runner on macOS 27.2.1 (M4), with the same workflow and explicit macOS 15.0
+  deployment target. The runner was unregistered and removed, and the
+  `STEMLINE_RUNNER` test variable was deleted, after verification. The
+  workflow again defaults to GitHub-hosted `macos-15`; that hosted leg,
+  including its `actions/setup-python` path, has not yet been observed to
+  start successfully. The self-hosted leg was verified end to end.
+- **Not yet exercised from the package:** installing the `.pkg` into `/Library`
+  on a clean Apple Silicon Mac, loading the installed bundles in REAPER from
+  that install, and downloading a model through the plug-in. Do not treat
+  artifact validation as that host smoke test.
 
 ## Repository hygiene
 
@@ -55,7 +101,7 @@ repository's Actions tab and releases page rather than in this record.
 | Attribution files | Added and updated | Root `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, third-party licence/notice texts under `resources/licenses/`, and native-runtime packaging/installation of those texts. The runtime carries the AGPLv3 text as `licenses/Stemline-AGPL-3.0.txt` and the project statement as `licenses/Stemline-NOTICE.txt`; the installer's license pane shows the AGPLv3 text and the readme pane names the on-disk licence location. |
 | Internal QA evidence | Excluded from the public repo | `docs/qa/` holds internal QA reports, screenshots, REAPER projects and job snapshots and is ignored; `qa-work/` is ignored scratch. The README links only the seven selected QA screenshots copied to `docs/images/qa/`, which are normal public repo content. Local clip, export-folder and project names in the retained screenshots were replaced with generic labels (for example `Untitled clip.wav` and `export-folder`); unreferenced screenshots with local media names were moved out of the public tree. Pristine originals stay under the ignored `docs/qa/unpublished-images/`. |
 | Secrets and private data | No credentials or local media intended | `.venv`, caches, `.test-data`, `docs/qa`, `qa-work`, local audio media and REAPER projects are ignored. The public snapshot was scanned and visually reviewed for credentials, local paths, logs, job directories and personal REAPER project content before publishing; never use `git add -f` to bypass the ignore rules. |
-| CI | Implemented: release workflow | `.github/workflows/release.yml` runs on `release: [published]` and on `workflow_dispatch`. The build job runs on `macos-15` (arm64), installs the pinned MLX 0.33.0 macOS 15 arm64 wheel through Python 3.12 (build-time headers/libs only), bootstraps the pinned sources, builds the AU/VST3 bundles and eight fast native test binaries (via `STEMLINE_BUILD_TESTS=ON`), runs those eight tests (engine, stem files, mixdown, waveform, model sources, original playback, rendered mixdowns, separation job), then runs the fast Python guard suites (`tests.test_ensemble`, `tests.test_catalog`, `tests.test_worker_protocol`, `tests.test_waveform_envelopes`, `tests.test_packaged_runtime`; 33 tests, numpy only, no torch/MLX/weights; the packaged-runtime guards now include the system-wide release runtime fallback and AGPLv3 licence/notice shipping in the runtime and installers), builds the native helpers, stages the runtime with licences, builds the `.pkg` and its `.sha256`, verifies the checksum and payload (AGPLv3 text present, no weights), and uploads the `Stemline-<version>-macOS-arm64` Actions artifact. On a published release, a follow-up `ubuntu-latest` job re-checks the checksum and attaches both files with `gh release upload --clobber`. The build runner defaults to GitHub-hosted `macos-15`, but can be redirected to an Apple Silicon self-hosted runner by setting the repository variable `STEMLINE_RUNNER=self-hosted` or passing `runner=self-hosted` to `workflow_dispatch`; the workflow pins the macOS 15.0 target explicitly either way. It is a release pipeline, not a pull-request matrix; the weights-/GPU-dependent native parity suite (`tests.test_native_mlx`) and Python MLX-reference suite (`tests.test_mlx_backend`) remain opt-in and local. The first GitHub Actions execution and its results are tracked by the Lead in the Actions tab. |
+| CI | Implemented: release workflow | `.github/workflows/release.yml` runs on `release: [published]` and on `workflow_dispatch`. The build job targets GitHub-hosted `macos-15` (arm64) by default, installs the pinned MLX 0.33.0 macOS 15 arm64 wheel through Python 3.12 (build-time headers/libs only), bootstraps the pinned sources, builds the AU/VST3 bundles and eight fast native test binaries (via `STEMLINE_BUILD_TESTS=ON`), runs those eight tests (engine, stem files, mixdown, waveform, model sources, original playback, rendered mixdowns, separation job), then runs the fast Python guard suites (`tests.test_ensemble`, `tests.test_catalog`, `tests.test_worker_protocol`, `tests.test_waveform_envelopes`, `tests.test_packaged_runtime`; 33 tests, numpy only, no torch/MLX/weights; the packaged-runtime guards now include the system-wide release runtime fallback and AGPLv3 licence/notice shipping in the runtime and installers), builds the native helpers, stages the runtime with licences, builds the `.pkg` and its `.sha256`, verifies the checksum and payload (AGPLv3 text present, no weights), and uploads the `Stemline-<version>-macOS-arm64` Actions artifact. On a published release, a follow-up `ubuntu-latest` job re-checks the checksum and attaches both files with `gh release upload --clobber`. The build runner defaults to GitHub-hosted `macos-15`, but can be redirected to an Apple Silicon self-hosted runner by setting the repository variable `STEMLINE_RUNNER=self-hosted` or passing `runner=self-hosted` to `workflow_dispatch`; the workflow pins the macOS 15.0 target explicitly either way. It is a release pipeline, not a pull-request matrix; the weights-/GPU-dependent native parity suite (`tests.test_native_mlx`) and Python MLX-reference suite (`tests.test_mlx_backend`) remain opt-in and local. Both runs verified on 2026-12-22 used a temporary self-hosted Apple Silicon runner because GitHub-hosted macOS jobs did not start; see [First publication verification](#first-publication-verification-2026-12-22). The GitHub-hosted `macos-15` default remains configured but unobserved. |
 | Release automation | Implemented: ad-hoc signed `.pkg` | `scripts/build_pkg.sh` produces `dist/Stemline-<version>-macOS-arm64.pkg` and `dist/Stemline-<version>-macOS-arm64.pkg.sha256`; the version comes from `project(Stemline VERSION ...)` in `CMakeLists.txt` (currently 0.3.0, runtime 0.4.0-native). A release tag must match `v<version>` or `<version>`. The package installs the AU and VST3 under `/Library/Audio/Plug-Ins/` and the native runtime under `/Library/Application Support/Stemline/runtime` (including `licenses/` and `manifest.json`), with no installer choices, no post-install scripts and no weights. The prebuilt package requires **macOS 15 or newer** on Apple Silicon because it links MLX 0.33.0's macOS 15 arm64 wheel (native helpers/`libmlx` minimum OS 15.0; CMake's nominal deployment target remains 13.0). The workflow sets `MACOSX_DEPLOYMENT_TARGET=15.0`, `STEMLINE_EXTRA_CMAKE_ARGS=-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0` and the macOS 15 MLX wheel explicitly, and `scripts/build_pkg.sh` refuses binaries whose minimum OS is newer than 15.0, so a host-only local build cannot be mislabelled as the release installer. The bundles are ad-hoc signed only and the product archive is not Developer ID signed or notarized. Optional `STEMLINE_CODESIGN_IDENTITY` / `STEMLINE_INSTALLER_IDENTITY` hooks exist for a future signed build but are not configured in CI. There is no Sparkle/update feed and no standalone desktop app. |
 
 A fresh clone will contain Stemline-authored code, tests, docs, scripts,
@@ -138,10 +184,14 @@ GitHub operations.
    installed converter prepares the user's own downloaded originals locally;
    the publisher URLs and appended terms labels still need a final review
    before a future release bundles anything.
-5. **After the first release — verify and update.** Confirm the GitHub
-   Actions run succeeded, that the release carries the `.pkg` and `.sha256`
-   assets, and that a clean Apple Silicon Mac can install from the release
-   and download a model in the plug-in. Record the outcome here.
+5. **After the first release — partly verified.** The release workflow run
+   succeeded, the release carries the `.pkg` and `.sha256` assets, and both
+   were downloaded and verified (checksum, payload, macOS 15.0 minimum,
+   licences, no weights); see [First publication
+   verification](#first-publication-verification-2026-12-22). Still to do: a
+   clean Apple Silicon Mac install from the release, loading the installed
+   bundles in REAPER, and downloading a model in the plug-in; also observe a
+   GitHub-hosted `macos-15` run once hosted macOS capacity is available.
 
 ## Desktop app: feasible, with a clear reuse boundary
 
