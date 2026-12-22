@@ -105,17 +105,40 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "artifact_name=$artifact_name" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Python 3.12 for the MLX wheel
+      - name: Set up Python 3.12 for the MLX wheel (GitHub-hosted)
+        if: ${{ !contains(inputs.runner || vars.STEMLINE_RUNNER || '', 'self-hosted') }}
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        env:
-          # Keep the tool cache in a writable location on self-hosted runners,
-          # which may not have a writable /Users/runner. GitHub-hosted runners
-          # simply download Python into the job temp directory as well.
-          AGENT_TOOLSDIRECTORY: ${{ runner.temp }}/hostedtoolcache
-          RUNNER_TOOL_CACHE: ${{ runner.temp }}/hostedtoolcache
         with:
           python-version: "3.12"
           architecture: arm64
+
+      - name: Select Python 3.12 for the MLX wheel (self-hosted)
+        if: ${{ contains(inputs.runner || vars.STEMLINE_RUNNER || '', 'self-hosted') }}
+        run: |
+          set -euo pipefail
+          # setup-python's macOS installer needs passwordless sudo and a
+          # writable /Users/runner, which a developer Mac may not provide.
+          # Use an existing python3.12 or a uv-managed 3.12 interpreter instead,
+          # and expose it as `python3` for the remaining steps.
+          py="$(command -v python3.12 || true)"
+          if [[ -z "$py" ]] && command -v uv >/dev/null 2>&1; then
+            py="$(uv python find 3.12 --python-preference only-managed 2>/dev/null || true)"
+            if [[ -z "$py" ]]; then
+              export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/uv-python"
+              uv python install 3.12
+              py="$(uv python find 3.12 --python-preference only-managed)"
+            fi
+          fi
+          if [[ -z "$py" || ! -x "$py" ]]; then
+            echo "::error::A self-hosted runner needs Python 3.12 (python3.12 on PATH or uv available)."
+            exit 1
+          fi
+          "$py" -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version; print("Selected Python:", sys.executable, sys.version.split()[0])'
+          "$py" -m pip --version
+          mkdir -p "$RUNNER_TEMP/python312-bin"
+          ln -sf "$py" "$RUNNER_TEMP/python312-bin/python3"
+          ln -sf "$py" "$RUNNER_TEMP/python312-bin/python"
+          echo "$RUNNER_TEMP/python312-bin" >> "$GITHUB_PATH"
 
       - name: Install pinned MLX 0.33.0 wheels (build-time only)
         run: |
