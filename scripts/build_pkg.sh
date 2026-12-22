@@ -35,6 +35,7 @@ KEEP_STAGING="${STEMLINE_KEEP_PKG_STAGING:-0}"
 
 COMPONENT_ID="com.lucianodato.stemline.pkg"
 PRODUCT_ID="com.lucianodato.stemline"
+MIN_MACOS="15.0"
 # Every helper built by scripts/build_native_mlx.sh must be present.
 HELPERS=(
     stemline-mlx-native
@@ -245,6 +246,27 @@ for helper in "${HELPERS[@]}"; do
 done
 check_arm64 "libmlx.dylib" "$RUNTIME_DIR/lib/libmlx.dylib"
 check_arm64 "libjaccl.dylib" "$RUNTIME_DIR/lib/libjaccl.dylib"
+
+# Minimum OS: the installer and README advertise macOS 15.0 or newer for this
+# build. Refuse to publish a package whose binaries were built against a newer
+# host OS unless they were explicitly targeted at 15.0.
+check_macos_floor() {
+    local label="$1" path="$2" minos major minor
+    minos="$(/usr/bin/otool -l "$path" 2>/dev/null | /usr/bin/awk '/LC_BUILD_VERSION/{found=1; next} found && /minos/{print $2; exit}')"
+    [[ "$minos" =~ ^[0-9]+(\.[0-9]+)*$ ]] \
+        || die "Could not determine the minimum macOS version for $label: $path"
+    IFS=. read -r major minor _ <<< "$minos"
+    if (( major > 15 || (major == 15 && ${minor:-0} > 0) )); then
+        die "$label requires macOS $minos, newer than this installer's declared minimum $MIN_MACOS. Rebuild targeting macOS $MIN_MACOS (MACOSX_DEPLOYMENT_TARGET=$MIN_MACOS and STEMLINE_EXTRA_CMAKE_ARGS=-DCMAKE_OSX_DEPLOYMENT_TARGET=$MIN_MACOS for build_plugin.sh, with the macOS 15 MLX wheel for build_native_mlx.sh). Do not relabel a host-only build."
+    fi
+}
+check_macos_floor "AU plug-in" "$AU_BIN"
+check_macos_floor "VST3 plug-in" "$VST3_BIN"
+for helper in "${HELPERS[@]}"; do
+    check_macos_floor "native helper $helper" "$RUNTIME_DIR/bin/$helper"
+done
+check_macos_floor "libmlx.dylib" "$RUNTIME_DIR/lib/libmlx.dylib"
+check_macos_floor "libjaccl.dylib" "$RUNTIME_DIR/lib/libjaccl.dylib"
 
 # Output directory (created only after inputs validate).
 mkdir -p "$DIST_DIR" || die "Could not create output directory: $DIST_DIR"

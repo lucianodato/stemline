@@ -138,6 +138,10 @@ jobs:
         env:
           # Forwarded to CMake as -DSTEMLINE_BUILD_TESTS=ON by build_plugin.sh.
           STEMLINE_BUILD_TESTS: "ON"
+          # Always target the installer's macOS 15.0 floor explicitly, even if
+          # the runner image or a self-hosted Mac has a newer default target.
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
+          STEMLINE_EXTRA_CMAKE_ARGS: "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0"
           # Standard GitHub-hosted arm64 runners have few cores and limited RAM;
           # keep parallel C++ compilation modest.
           STEMLINE_BUILD_JOBS: "3"
@@ -186,6 +190,9 @@ jobs:
             tests.test_packaged_runtime -v
 
       - name: Build native MLX helpers
+        env:
+          # Match the macOS 15 arm64 MLX wheel and the installer's minimum OS.
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
         run: |
           set -euo pipefail
           scripts/build_native_mlx.sh
