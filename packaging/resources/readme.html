@@ -45,6 +45,7 @@
 <p>Quit your DAW, then delete <code>/Library/Audio/Plug-Ins/Components/Stemline.component</code>, <code>/Library/Audio/Plug-Ins/VST3/Stemline.vst3</code> and <code>/Library/Application Support/Stemline</code>. Your downloaded models and other per-user data under <code>~/Library/Application Support/Stemline</code> are not removed by the installer; delete that folder too if you want to reclaim the space.</p>
 
 <h2>Signing and Gatekeeper</h2>
-<p>Stemline's automatic builds use ad-hoc plug-in signatures and an installer package that is not Developer ID signed or notarized by Apple. Gatekeeper may therefore warn when you open this installer on another Mac; if macOS blocks it, allow it under System&nbsp;Settings &gt; Privacy&nbsp;&amp;&nbsp;Security. Developer ID signed and notarized builds are not yet provided.</p>
+<p>Stemline's automatic builds use ad-hoc plug-in signatures and an installer package that is not Developer ID signed or notarized by Apple. Gatekeeper may therefore warn when you open this installer on another Mac. To pass the initial prompt, Control-click (or right-click) the downloaded <code>.pkg</code> in Finder and choose <b>Open</b>, then authorize the installation with an administrator password; if macOS still blocks it, allow it under System&nbsp;Settings &gt; Privacy&nbsp;&amp;&nbsp;Security.</p>
+<p>Once you approve the installer, its post-install step clears Gatekeeper quarantine flags from the installed AU, VST3 and native runtime files, so they can load in your DAW without a separate per-file approval. This only cleans up the files Stemline installs; it does not make the package signed or notarized. Developer ID signed and notarized builds are not yet provided.</p>
 </body>
 </html>

@@ -8,7 +8,7 @@ Stemline is a macOS ARA plug-in (Audio Unit and VST3) that separates an audio cl
 
 *Stemline as a VST3 ARA effect in REAPER 7.86: an Ensemble 50/50 blend of HTDemucs 4 and SCNet Small on a 5-second synthetic clip, restored from cache. The blue marker is the parked edit position.*
 
-> **Status:** early-stage open-source prototype, version **0.3.0**, licensed **AGPLv3**. The VST3 route is tested in REAPER 7.86 on Apple Silicon. Release installers require **macOS 15 or newer** and are currently **unsigned and not notarized**.
+> **Status:** early-stage open-source prototype, version **0.3.0**, licensed **AGPLv3**. The VST3 route is tested in REAPER 7.86 on Apple Silicon. Release installers require **macOS 15 or newer** and are **unsigned and not notarized**; each user authorizes the installer on their own Mac.
 
 ## What it does
 
@@ -41,7 +41,7 @@ Outside ARA, or before binding, the plug-in passes audio through untouched.
    shasum -a 256 -c Stemline-<version>-macOS-arm64.pkg.sha256
    ```
 
-4. Double-click the `.pkg` and follow the installer, or run (administrator password required):
+4. **Control-click (or right-click) the `.pkg` and choose Open**, then follow the installer and authorize it with an administrator password. (Because the package is unsigned, a plain double-click may be stopped by Gatekeeper the first time.) You can also run from a terminal:
 
    ```bash
    sudo installer -pkg Stemline-<version>-macOS-arm64.pkg -target /
@@ -52,7 +52,7 @@ Outside ARA, or before binding, the plug-in passes audio through untouched.
    - `/Library/Audio/Plug-Ins/Components/Stemline.component` — Audio Unit
    - `/Library/Application Support/Stemline/runtime/` — native MLX/Metal runtime, helpers and licences
 
-5. Release packages are ad-hoc signed only and not Developer ID signed or notarized. If macOS warns about an unidentified developer or blocks a plug-in, allow it under **System Settings → Privacy & Security** (or Control-click the `.pkg` and choose **Open**), then restart your DAW.
+5. Release packages are ad-hoc signed only and not Developer ID signed or notarized. Once you approve the installer, its post-install step clears Gatekeeper quarantine flags from the installed AU, VST3 and native runtime, so the plug-ins can load without a separate approval. If macOS still warns, allow Stemline under **System Settings → Privacy & Security**, then restart your DAW.
 6. No model weights are included in the installer; download the model you want inside the plug-in.
 
 ### 2. Separate a clip in REAPER
@@ -89,7 +89,7 @@ Weights are **not bundled** and remain under their publishers' terms; several mo
 - Time-stretched items are explicitly unsupported and fail with a clear warning. One ARA source per plug-in instance, mono or stereo, up to 3 hours.
 - Stems are fully decoded into RAM. Very long clips, ensembles and larger models need more memory and time; the first run of a model is slower while weights load.
 - Output is 32-bit float WAV at the renderer rate, not the source's bit depth. Exported mixes are straight unity-gain sums of the selected stems; monitor faders, mute, solo and Original do not affect them.
-- The installer is unsigned and the bundles are ad-hoc signed only. Developer ID signing and notarization are not done yet. There is no auto-updater or standalone desktop app.
+- The installer is unsigned and the bundles are ad-hoc signed only. Developer ID signing and notarization are not done yet; each user approves the installer on their own Mac, and its post-install step clears Gatekeeper quarantine flags from the installed files. There is no auto-updater or standalone desktop app.
 
 ## Build from source
 

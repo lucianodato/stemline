@@ -12,8 +12,11 @@
     /Library/Audio/Plug-Ins/Components/Stemline.component
     /Library/Audio/Plug-Ins/VST3/Stemline.vst3
     /Library/Application Support/Stemline/runtime/
-  There are no installer choices, no installer scripts and no postinstall:
-  Source/AppPaths.cpp resolves the shared runtime itself.
+  There are no installer choices or distribution scripts. The component
+  package carries one top-level postinstall (packaging/scripts/postinstall)
+  that clears Gatekeeper quarantine flags from the installed plug-ins and
+  runtime after the user approves the unsigned installer. Source/AppPaths.cpp
+  resolves the shared runtime itself.
 -->
 <installer-gui-script minSpecVersion="2">
     <title>Stemline @VERSION@</title>

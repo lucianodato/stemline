@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -63,6 +64,64 @@ class PackagedRuntimeTests(unittest.TestCase):
             self.assertIn('Stemline-AGPL-3.0.txt', pkg_script)
             self.assertIn('Stemline-NOTICE.txt', pkg_script)
             self.assertIn('THIRD_PARTY_NOTICES.md', pkg_script)
+
+    def test_installer_postinstall_clears_gatekeeper_quarantine(self) -> None:
+        script_path = ROOT / "packaging" / "scripts" / "postinstall"
+        self.assertTrue(script_path.is_file(), "installer postinstall source is missing")
+        self.assertTrue(os.access(script_path, os.X_OK), "installer postinstall must be executable")
+        script = script_path.read_text()
+        self.assertTrue(script.startswith("#!/bin/sh\n"))
+        self.assertIn("/usr/bin/xattr -cr", script)
+        self.assertIn("exit 0", script)
+
+        installed = [
+            "Library/Audio/Plug-Ins/Components/Stemline.component",
+            "Library/Audio/Plug-Ins/VST3/Stemline.vst3",
+            "Library/Application Support/Stemline/runtime",
+        ]
+        for relative in installed:
+            self.assertIn(relative, script)
+
+        build_pkg = (ROOT / "scripts" / "build_pkg.sh").read_text()
+        self.assertIn('--scripts "$STAGE_SCRIPTS"', build_pkg)
+        self.assertIn("packaging/scripts/postinstall", build_pkg)
+        self.assertIn("Scripts/postinstall", build_pkg)
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        self.assertIn("Scripts/postinstall", workflow)
+
+        if not Path("/usr/bin/xattr").exists():
+            self.skipTest("/usr/bin/xattr is unavailable")
+        quarantine = "0081;00000000;StemlineTest;00000000-0000-0000-0000-000000000000"
+        with tempfile.TemporaryDirectory() as sandbox:
+            root = Path(sandbox)
+            marked: list[Path] = []
+            for index, relative in enumerate(installed):
+                directory = root / relative
+                directory.mkdir(parents=True, exist_ok=True)
+                payload = directory / f"payload-{index}.bin"
+                payload.write_bytes(b"stub payload")
+                for path in (directory, payload):
+                    subprocess.run(
+                        ["/usr/bin/xattr", "-w", "com.apple.quarantine", quarantine, str(path)],
+                        check=True,
+                    )
+                    marked.append(path)
+
+            env = dict(os.environ, STEMLINE_INSTALL_ROOT=sandbox)
+            subprocess.run([str(script_path)], env=env, check=True, capture_output=True, text=True)
+
+            for path in marked:
+                listing = subprocess.run(
+                    ["/usr/bin/xattr", str(path)], check=True, capture_output=True, text=True
+                )
+                self.assertNotIn("com.apple.quarantine", listing.stdout, f"quarantine survived on {path}")
+
+        with tempfile.TemporaryDirectory() as empty_root:
+            env = dict(os.environ, STEMLINE_INSTALL_ROOT=empty_root)
+            result = subprocess.run(
+                [str(script_path)], env=env, check=True, capture_output=True, text=True
+            )
+            self.assertEqual(result.returncode, 0)
 
     def test_lockfile_pins_every_transitive_package(self) -> None:
         lock = (ROOT / "backend" / "requirements-worker.lock.txt").read_text().splitlines()

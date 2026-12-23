@@ -1,0 +1,27 @@
+#!/bin/sh
+# Stemline installer postinstall: strip Gatekeeper quarantine flags from the
+# plug-ins and native runtime this package just installed.
+#
+# The installer package itself is unsigned, so the user approves it on their
+# own Mac (Control-click > Open, or System Settings > Privacy & Security).
+# Once they do, clearing the quarantine here lets the installed AU, VST3 and
+# native MLX helpers load without a second per-file approval.
+#
+# STEMLINE_INSTALL_ROOT is an empty-by-default override so packaging tests can
+# exercise this script against a sandbox directory. Installer runs leave it
+# unset and therefore clean the real system-wide paths under /Library.
+
+ROOT="${STEMLINE_INSTALL_ROOT:-}"
+
+for relative in \
+    "Library/Audio/Plug-Ins/Components/Stemline.component" \
+    "Library/Audio/Plug-Ins/VST3/Stemline.vst3" \
+    "Library/Application Support/Stemline/runtime"
+do
+    target="$ROOT/$relative"
+    if [ -e "$target" ]; then
+        /usr/bin/xattr -cr "$target" 2>/dev/null || true
+    fi
+done
+
+exit 0

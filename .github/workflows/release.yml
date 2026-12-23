@@ -274,6 +274,21 @@ jobs:
             echo "::error::Installer payload unexpectedly contains model weights or a models directory."
             exit 1
           fi
+          # The unsigned installer relies on the user approving it on their
+          # Mac; its component postinstall clears Gatekeeper quarantine flags
+          # from the plug-ins and runtime it just installed. Prove that script
+          # is executable and present in the published product archive.
+          rm -rf build/pkg-expanded
+          /usr/sbin/pkgutil --expand "$pkg" build/pkg-expanded
+          postinstall="build/pkg-expanded/Stemline-${VERSION}-component.pkg/Scripts/postinstall"
+          test -x "$postinstall"
+          grep -q '/usr/bin/xattr -cr' "$postinstall"
+          for installed in \
+            "Library/Audio/Plug-Ins/Components/Stemline.component" \
+            "Library/Audio/Plug-Ins/VST3/Stemline.vst3" \
+            "Library/Application Support/Stemline/runtime"; do
+            grep -Fq "$installed" "$postinstall"
+          done
           # The installer is unsigned by default; log the signature state without failing.
           /usr/sbin/pkgutil --check-signature "$pkg" || true
 

@@ -15,14 +15,19 @@
 #   /Library/Audio/Plug-Ins/VST3/Stemline.vst3
 #   /Library/Application Support/Stemline/runtime/{app/native/{bin,lib},licenses,manifest.json}
 #
-# There are no installer scripts and no postinstall: Source/AppPaths.cpp falls
+# There are no installer choices or distribution scripts. The component
+# package carries one small postinstall (packaging/scripts/postinstall) that
+# strips Gatekeeper quarantine flags from the installed plug-ins and runtime
+# after the user authorises the unsigned installer. Source/AppPaths.cpp falls
 # back to the system-wide runtime when no per-user runtime is present. Model
 # weights are never staged into the package.
 #
 # The installer is unsigned by default. Set STEMLINE_INSTALLER_IDENTITY (or
 # --identity) to a "Developer ID Installer: ..." identity to sign the product
 # archive; the plug-in bundles are signed separately by scripts/build_plugin.sh.
-# This script does not notarize anything.
+# This script does not notarize anything. Without a Developer ID, macOS leaves
+# Gatekeeper approval to each user on their own Mac; the postinstall only
+# clears quarantine from files the authorised installer placed on disk.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -82,6 +87,9 @@ Notes:
     requires macOS 15.0 or later, matching the prebuilt helpers and MLX wheel.
   * It installs plug-ins and the native MLX runtime system-wide under /Library
     and contains no model weights.
+  * The package is unsigned by default, so each user approves it on their own
+    Mac. Its postinstall clears Gatekeeper quarantine flags from the installed
+    plug-ins and runtime.
   * --version is an override for automation; it cannot relabel bundles that
     were compiled with a different version.
 EOF
@@ -293,6 +301,7 @@ trap cleanup EXIT
 STAGE_ROOT="$STAGE/root"
 STAGE_PKGS="$STAGE/pkgs"
 STAGE_RES="$STAGE/resources"
+STAGE_SCRIPTS="$STAGE/scripts"
 AU_REL="Library/Audio/Plug-Ins/Components/Stemline.component"
 VST3_REL="Library/Audio/Plug-Ins/VST3/Stemline.vst3"
 RUNTIME_REL="Library/Application Support/Stemline/runtime"
@@ -301,7 +310,7 @@ mkdir -p \
     "$STAGE_ROOT/Library/Audio/Plug-Ins/Components" \
     "$STAGE_ROOT/Library/Audio/Plug-Ins/VST3" \
     "$STAGE_ROOT/$RUNTIME_REL/app/native" \
-    "$STAGE_PKGS" "$STAGE_RES"
+    "$STAGE_PKGS" "$STAGE_RES" "$STAGE_SCRIPTS"
 
 # ditto keeps bundle structure and symlinks intact; the flags strip resource
 # forks, ACLs, quarantine flags and other xattrs so the payload stays clean.
@@ -349,6 +358,13 @@ done
 # runtime/licenses/Stemline-AGPL-3.0.txt (via the staged runtime).
 cp "$ROOT/LICENSE" "$STAGE_RES/LICENSE.txt"
 
+# Installer scripts. The postinstall clears Gatekeeper quarantine flags from
+# the files this package installs; it never downloads or modifies other paths.
+POSTINSTALL_SRC="$ROOT/packaging/scripts/postinstall"
+[[ -f "$POSTINSTALL_SRC" ]] || die "Missing installer postinstall script: $POSTINSTALL_SRC"
+cp "$POSTINSTALL_SRC" "$STAGE_SCRIPTS/postinstall"
+chmod 755 "$STAGE_SCRIPTS/postinstall"
+
 INSTALL_KB="$(/usr/bin/du -sk "$STAGE_ROOT" | /usr/bin/awk '{print $1}')"
 [[ "$INSTALL_KB" =~ ^[0-9]+$ ]] || die "Could not compute payload size (got '$INSTALL_KB')."
 COMPONENT_PKG="Stemline-${VERSION}-component.pkg"
@@ -369,6 +385,7 @@ info "Building component package (payload footprint ${INSTALL_KB} KB)"
 # (BundleIsRelocatable=false) on every build host, including macOS 15 runners.
 /usr/bin/pkgbuild \
     --root "$STAGE_ROOT" \
+    --scripts "$STAGE_SCRIPTS" \
     --component-plist "$ROOT/packaging/component.plist" \
     --identifier "$COMPONENT_ID" \
     --version "$VERSION" \
@@ -406,6 +423,22 @@ if grep -Eq 'models/|\.(safetensors|ckpt|onnx|pt|pth|th|gguf|ggml)$' "$STAGE/pay
     die "Built package payload unexpectedly contains model weights or a models directory."
 fi
 
+# The component package must carry the executable postinstall that clears
+# Gatekeeper quarantine from the installed payload. Expand the product archive
+# without unpacking Payload to check the script really made it into the .pkg.
+VERIFY_EXPANDED="$STAGE/expanded-product"
+/usr/sbin/pkgutil --expand "$STAGED_PKG" "$VERIFY_EXPANDED" \
+    || die "Could not expand the built product archive for postinstall verification."
+VERIFY_POSTINSTALL="$VERIFY_EXPANDED/Stemline-${VERSION}-component.pkg/Scripts/postinstall"
+[[ -x "$VERIFY_POSTINSTALL" ]] \
+    || die "Built package is missing the executable postinstall script at ${VERIFY_POSTINSTALL##*/}."
+grep -q '/usr/bin/xattr -cr' "$VERIFY_POSTINSTALL" \
+    || die "Built package postinstall does not clear quarantine attributes with xattr -cr."
+for expected_path in "$AU_REL" "$VST3_REL" "$RUNTIME_REL"; do
+    grep -Fq "$expected_path" "$VERIFY_POSTINSTALL" \
+        || die "Built package postinstall does not cover $expected_path."
+done
+
 # Publish atomically into dist/ only after the complete package validated.
 mv -f "$STAGED_PKG" "$OUT_PKG"
 SHA_TMP="$STAGE/checksum.sha256"
@@ -431,3 +464,4 @@ if [[ "$SIGNED_INSTALLER" == "1" ]]; then
 else
     echo "Installer signing: unsigned. Plug-in bundles keep the signatures from scripts/build_plugin.sh (ad-hoc by default). Not notarized."
 fi
+echo "Gatekeeper: user approves the package on their Mac; postinstall clears quarantine flags on the installed plug-ins and runtime."
