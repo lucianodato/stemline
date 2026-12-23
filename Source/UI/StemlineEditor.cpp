@@ -772,6 +772,7 @@ struct TrackViewState
     bool sourceVisible = false;
     bool busy = false;
     bool araBound = false;
+    bool standalone = false;
     bool clipValid = false;
     // Raw host-reported cursor, refreshed from Session at 30 Hz.
     float hostPlayheadFraction = -1.0f;
@@ -1114,7 +1115,7 @@ public:
 
         juce::StringArray files;
         files.add (file.getFullPathName());
-        if (! juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this))
+        if (! juce::DragAndDropContainer::performExternalDragDropOfFiles (files, true, this))
         {
             if (onNotice != nullptr)
                 onNotice ("Could not start the drag. Try again from the track label.", true);
@@ -1656,10 +1657,11 @@ private:
         g.setColour (textSecondary.withAlpha (0.68f));
         g.setFont (uiFont (10.2f, false));
         const auto subtitle = view.busy ? juce::String ("Waiting for the first Metal chunks")
-                                        : (waitingForSource ? juce::String ("The source lane appears as soon as the ARA clip has been read")
-                                                            : (! view.araBound ? juce::String ("Available when Stemline runs on a clip in an ARA host")
+                                        : (waitingForSource ? juce::String ("The source lane appears as soon as the audio clip has been read")
+                                                            : (! view.araBound ? juce::String ("Open or drop an audio file to begin")
                                                                                : (view.clipValid ? juce::String ("Separate the clip to see each stem waveform")
-                                                                                                 : juce::String ("Waiting for the ARA host to provide an audio clip"))));
+                                                                                                 : (view.standalone ? juce::String ("Open or drop an audio file to begin")
+                                                                                                                    : juce::String ("Waiting for the ARA host to provide an audio clip")))));
         g.drawFittedText (subtitle, static_cast<int> (centreX) - 230, static_cast<int> (centreY) + 2, 460, 18,
                           juce::Justification::centred, 1, 0.82f);
     }
@@ -2815,9 +2817,13 @@ class MixExportRow final : public juce::Component
 {
 public:
     using NoticeCallback = std::function<void (const juce::String&, bool isError)>;
+    using DragRefresh = std::function<juce::File (const juce::String& recipeId)>;
 
-    MixExportRow (std::function<void (const juce::String&)> removeCallback, NoticeCallback notice)
+    MixExportRow (std::function<void (const juce::String&)> removeCallback,
+                  NoticeCallback notice,
+                  DragRefresh refreshDrag = {})
         : onRemove (std::move (removeCallback)), onNotice (std::move (notice)),
+          refreshDragFile (std::move (refreshDrag)),
           removeButton ("Remove", PillButton::Style::Ghost)
     {
         addAndMakeVisible (removeButton);
@@ -2893,7 +2899,7 @@ public:
     {
         if (! event.mods.isLeftButtonDown())
             return;
-        const auto file = existingFile();
+        const auto file = dragSourceFile();
         pendingDrag = ready && removeButton.isEnabled() && file != juce::File();
         if (ready && file == juce::File() && onNotice != nullptr)
             onNotice ("The saved files for \"" + recipe.name + "\" are missing. Remove it and export again.", true);
@@ -2904,7 +2910,7 @@ public:
         if (! pendingDrag)
             return;
         pendingDrag = false;
-        const auto file = existingFile();
+        const auto file = dragSourceFile();
         if (! ready || ! removeButton.isEnabled() || file == juce::File())
         {
             if (ready && onNotice != nullptr)
@@ -2914,7 +2920,7 @@ public:
         dragFile = file;
         juce::StringArray files;
         files.add (file.getFullPathName());
-        if (! juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this))
+        if (! juce::DragAndDropContainer::performExternalDragDropOfFiles (files, true, this))
         {
             if (onNotice != nullptr)
                 onNotice ("Could not start the drag for " + recipe.name + ". Try again from the row.", true);
@@ -3021,6 +3027,23 @@ private:
         return {};
     }
 
+    /** A moved drop link disappears after Finder moves it. Ask the library to
+        recreate the friendly-named hard link from the cached WAV so dragging
+        can move the same stem or mix to another folder again and again.
+    */
+    juce::File dragSourceFile()
+    {
+        if (! ready)
+            return {};
+        if (refreshDragFile != nullptr)
+            if (auto refreshed = refreshDragFile (recipe.id); refreshed.existsAsFile())
+            {
+                dragFile = refreshed;
+                return refreshed;
+            }
+        return existingFile();
+    }
+
     static juce::String formatPeakReadout (float peakValue)
     {
         if (peakValue <= 0.000001f)
@@ -3050,6 +3073,7 @@ private:
     juce::File cachedFile;
     std::function<void (const juce::String&)> onRemove;
     NoticeCallback onNotice;
+    DragRefresh refreshDragFile;
     PillButton removeButton;
 };
 
@@ -3546,12 +3570,32 @@ private:
         return false;
     }
 
+    juce::File refreshDragFileFor (const juce::String& recipeId)
+    {
+        if (getReady == nullptr)
+            return {};
+        juce::String notice;
+        auto records = getReady (notice);
+        for (const auto& record : records)
+        {
+            if (record.recipe.id != recipeId)
+                continue;
+            if (auto* row = findRow (recipeId))
+                row->setReady (record);
+            if (record.dropFile.existsAsFile())
+                return record.dropFile;
+            return record.cachedFile;
+        }
+        return {};
+    }
+
     void addReadyRow (const mixdown::RenderedMixdown& record)
     {
         if (const auto cache = sessionCache())
         {
             auto row = std::make_unique<MixExportRow> ([this] (const juce::String& id) { scheduleRemove (id); },
-                                                      [this] (const juce::String& message, bool isError) { setFooterMessage (message, isError); });
+                                                      [this] (const juce::String& message, bool isError) { setFooterMessage (message, isError); },
+                                                      [this] (const juce::String& id) { return refreshDragFileFor (id); });
             row->setRecipe (record.recipe, partsTextFor (*cache, record.recipe));
             row->setReady (record);
             rowsHolder.addAndMakeVisible (*row);
@@ -3691,7 +3735,8 @@ private:
         }
 
         auto row = std::make_unique<MixExportRow> ([this] (const juce::String& id) { scheduleRemove (id); },
-                                                  [this] (const juce::String& message, bool isError) { setFooterMessage (message, isError); });
+                                                  [this] (const juce::String& message, bool isError) { setFooterMessage (message, isError); },
+                                                  [this] (const juce::String& id) { return refreshDragFileFor (id); });
         row->setRecipe (recipe, partsTextFor (*cache, recipe));
         rowsHolder.addAndMakeVisible (*row);
         mixRows.push_back (std::move (row));
@@ -3958,16 +4003,16 @@ private:
 */
 struct EditorImpl
 {
-    EditorImpl (StemlineAudioProcessorEditor& ownerIn, StemlineAudioProcessor& processorIn)
-        : owner (ownerIn), processor (processorIn),
-          tracks ([this] { return processor.getSession(); },
+    EditorImpl (StemlineEditorView& ownerIn, EditorBackend& backendIn)
+        : owner (ownerIn), backend (backendIn),
+          tracks ([this] { return backend.getSession(); },
                   [this] (const juce::String& stemId, juce::String& error)
                   {
-                      return processor.getStemDropFile (stemId, error);
+                      return backend.getStemDropFile (stemId, error);
                   },
                   [this] (float requestedFraction, float& appliedFraction, bool sendToHost, bool resumePlayback)
                   {
-                      return processor.requestSeekToClipFraction (requestedFraction, appliedFraction, sendToHost, resumePlayback);
+                      return backend.requestSeekToClipFraction (requestedFraction, appliedFraction, sendToHost, resumePlayback);
                   },
                   [this] (const juce::String& message, bool isError)
                   {
@@ -4004,7 +4049,7 @@ struct EditorImpl
         owner.addAndMakeVisible (selectorA);
         owner.addAndMakeVisible (selectorB);
         owner.addAndMakeVisible (mixSlider);
-        if (const auto session = processor.getSession())
+        if (const auto session = backend.getSession())
         {
             if (const auto* info = ModelCatalog::find (session->getSelectedModelId()))
                 activeGroupId = info->groupId;
@@ -4021,7 +4066,7 @@ struct EditorImpl
         selectorA.onClick = [this] { showEnsembleMenu (true); };
         selectorB.onClick = [this] { showEnsembleMenu (false); };
         mixSlider.onMixChanged = [this] (float mix) { ensembleMixChanged (mix); };
-        sourcesPanel = std::make_unique<ModelSourcesPanel> ([this] { return processor.getSession(); });
+        sourcesPanel = std::make_unique<ModelSourcesPanel> ([this] { return backend.getSession(); });
         sourcesPanel->onSaved = [this]
         {
             showToast ("Download sources saved");
@@ -4036,7 +4081,7 @@ struct EditorImpl
         owner.addAndMakeVisible (*sourcesPanel);
         sourcesPanel->setVisible (false);
         exportPanel = std::make_unique<ExportPanel> (
-            [this] { return processor.getSession(); },
+            [this] { return backend.getSession(); },
             [this] (const juce::File& folder,
                     const std::vector<mixdown::Recipe>& recipes,
                     bool includeIndividualStems,
@@ -4044,10 +4089,10 @@ struct EditorImpl
                     int& stemsExported,
                     juce::String& error)
             {
-                return processor.exportMixdownsTo (folder, recipes, includeIndividualStems, rendered, stemsExported, error);
+                return backend.exportMixdownsTo (folder, recipes, includeIndividualStems, rendered, stemsExported, error);
             },
-            [this] (juce::String& notice) { return processor.getRenderedMixdowns (&notice); },
-            [this] (const juce::String& id) { processor.removeRenderedMixdown (id); });
+            [this] (juce::String& notice) { return backend.getRenderedMixdowns (&notice); },
+            [this] (const juce::String& id) { backend.removeRenderedMixdown (id); });
         exportPanel->onExported = [this] (const juce::String& summary)
         {
             // The editor's toast sits behind the sheet, so surface the export
@@ -4192,10 +4237,11 @@ struct EditorImpl
 
     void refresh()
     {
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         if (session == nullptr)
             return;
-        araBound = processor.isAraBound();
+        standaloneMode = backend.isStandaloneDesktop();
+        araBound = backend.isAraBound() || standaloneMode;
         lastStatus = session->getStatus();
         lastClip = session->getClipInfo();
         selectedModelId = session->getSelectedModelId();
@@ -4295,13 +4341,14 @@ struct EditorImpl
         // separation to recover. The readout, footer, primary button and
         // export annotations all read this same snapshot.
         noteReblendOutcome (lastStatus, cache, ensembleSettings);
-        ensembleState = currentEnsembleState (cache, ensembleSettings, busy, backendReady);
+        ensembleState = ensembleMode ? currentEnsembleState (cache, ensembleSettings, busy, backendReady)
+                                     : EnsembleBlendState{};
         const auto nowMs = juce::Time::getMillisecondCounterHiRes();
         // The ARA playback renderer publishes the transport position lock-free.
         // A changing sequence means the host is still feeding render calls.
         // REAPER only calls that renderer while the clip is in range, so for
         // stopped/parked/out-of-range positions also poll the host playhead
-        // that VST3 provides to this instance's processor.
+        // that VST3 provides to this instance's backend.
         const auto cursor = session->getPlaybackCursor();
         if (playheadSession != session.get())
         {
@@ -4319,7 +4366,7 @@ struct EditorImpl
         playheadFraction = transportFresh && cursor.valid ? cursor.clipFraction : -1.0f;
         playheadPlaying = transportFresh && cursor.playing;
         playheadReported = transportFresh;
-        const auto polledCursor = processor.pollTransportCursor();
+        const auto polledCursor = backend.pollTransportCursor();
         if (polledCursor.available)
         {
             playheadFraction = polledCursor.valid ? polledCursor.clipFraction : -1.0f;
@@ -4345,7 +4392,7 @@ struct EditorImpl
                 if (key != autoReblendAttemptKey)
                 {
                     autoReblendAttemptKey = key;
-                    if (processor.startEnsembleReblend())
+                    if (backend.startEnsembleReblend())
                     {
                         lastReblendAttemptKey = key;
                         lastReblendJobId = session->getStatus().jobId;
@@ -4441,6 +4488,10 @@ struct EditorImpl
                 primaryEnabled = false;
                 primaryStyle = PillButton::Style::Secondary;
             }
+            else if (standaloneMode && ! lastClip.valid)
+            {
+                primaryText = "Open audio file";
+            }
             else if (! araBound)
             {
                 primaryText = "ARA host required";
@@ -4508,6 +4559,10 @@ struct EditorImpl
                 primaryText = "Backend missing";
                 primaryEnabled = false;
                 primaryStyle = PillButton::Style::Secondary;
+            }
+            else if (standaloneMode && ! lastClip.valid)
+            {
+                primaryText = "Open audio file";
             }
             else if (! araBound)
             {
@@ -4617,7 +4672,12 @@ struct EditorImpl
     void updateTrackView (const std::shared_ptr<const RenderCache>& cache, bool working)
     {
         juce::String title, detail;
-        if (! araBound)
+        if (standaloneMode && ! lastClip.valid)
+        {
+            title = "No audio file loaded";
+            detail = "Open an audio file or drop one on this window to begin.";
+        }
+        else if (! araBound)
         {
             title = "No ARA audio source";
             detail = "Insert Stemline on an audio item in an ARA host such as REAPER.";
@@ -4629,8 +4689,9 @@ struct EditorImpl
         }
         else if (! lastClip.valid)
         {
-            title = "Waiting for clip";
-            detail = "The ARA host has not assigned an audio source yet.";
+            title = standaloneMode ? "No audio file loaded" : "Waiting for clip";
+            detail = standaloneMode ? "Open an audio file or drop one on this window to begin."
+                                    : "The ARA host has not assigned an audio source yet.";
         }
         else
         {
@@ -4720,7 +4781,8 @@ struct EditorImpl
         }
         else
         {
-            stateText = araBound && lastClip.valid ? "Ready to separate" : "Not connected";
+            stateText = araBound && lastClip.valid ? "Ready to separate"
+                                                   : (standaloneMode ? "Open an audio file" : "Not connected");
         }
 
         auto& state = tracks.view;
@@ -4746,6 +4808,7 @@ struct EditorImpl
         state.finalView = cache != nullptr && finalOverview != nullptr;
         state.busy = working;
         state.araBound = araBound;
+        state.standalone = standaloneMode;
         state.clipValid = lastClip.valid;
         state.hostPlayheadFraction = playheadFraction;
         state.hostPlayheadPlaying = playheadPlaying;
@@ -4757,7 +4820,7 @@ struct EditorImpl
         const auto& models = ModelCatalog::all();
         if (! juce::isPositiveAndBelow (index, static_cast<int> (models.size())))
             return;
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         if (session == nullptr)
             return;
         const auto& info = models[static_cast<size_t> (index)];
@@ -4776,7 +4839,7 @@ struct EditorImpl
     */
     void selectGroup (const juce::String& groupId)
     {
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         if (session == nullptr || ModelCatalog::findGroup (groupId) == nullptr)
             return;
         if (activeGroupId == groupId)
@@ -4818,7 +4881,7 @@ struct EditorImpl
 
     void selectEnsemble()
     {
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         if (session == nullptr || ! ModelCatalog::groupSupportsEnsemble (activeGroupId))
             return;
         if (! session->isEnsembleSelected())
@@ -4840,7 +4903,7 @@ struct EditorImpl
 
     void ensembleMixChanged (float mix)
     {
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         if (session == nullptr)
             return;
         session->setEnsembleMix (mix);
@@ -4856,7 +4919,7 @@ struct EditorImpl
         if (! juce::isPositiveAndBelow (index, static_cast<int> (models.size())))
             return;
         const auto& info = models[static_cast<size_t> (index)];
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         const auto views = session->getModelViews();
         for (const auto& view : views)
         {
@@ -4887,11 +4950,16 @@ struct EditorImpl
 
     void primaryAction()
     {
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
+        if (standaloneMode && ! session->getClipInfo().valid)
+        {
+            backend.requestOpenAudioFile();
+            return;
+        }
         const auto status = session->getStatus();
         if (status.isBusy())
         {
-            processor.cancelSeparation();
+            backend.cancelSeparation();
             return;
         }
         const auto views = session->getModelViews();
@@ -4955,7 +5023,7 @@ struct EditorImpl
             if (liveState.canApplyMix)
             {
                 const auto key = reblendKeyFor (cache, ensemble);
-                if (processor.startEnsembleReblend())
+                if (backend.startEnsembleReblend())
                 {
                     autoReblendAttemptKey = key;
                     lastReblendAttemptKey = key;
@@ -4972,7 +5040,7 @@ struct EditorImpl
             // (A no-op "Separate again" when the target is already applied also
             // takes this path.)
             autoReblendAttemptKey.clear();
-            processor.startSeparation();
+            backend.startSeparation();
             refresh();
             owner.repaint();
             return;
@@ -4996,16 +5064,16 @@ struct EditorImpl
             }
             break;
         }
-        processor.startSeparation();
+        backend.startSeparation();
         refresh();
         owner.repaint();
     }
 
     void openExport()
     {
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         const auto cache = session->getRenderCache();
-        if (cache == nullptr || exportPanel == nullptr || session->getStatus().isBusy() || processor.isJobRunning())
+        if (cache == nullptr || exportPanel == nullptr || session->getStatus().isBusy() || backend.isJobRunning())
             return;
         if (session->getClipInfo().timeStretched)
             return;
@@ -5133,9 +5201,10 @@ private:
         if (! backendReady)
             return "Metal backend is not installed";
         if (! araBound)
-            return "An ARA host is required";
+            return "Open an audio file first";
         if (! lastClip.valid)
-            return lastClip.isMultipleSources() ? "Use one clip per instance" : "Waiting for the ARA clip";
+            return lastClip.isMultipleSources() ? "Use one clip per instance"
+                                                : (standaloneMode ? "Open an audio file first" : "Waiting for the ARA clip");
         if (ensembleState.reblendFailed)
             return "Use Separate clip to render both models again";
         if (ensembleState.canApplyMix)
@@ -5239,7 +5308,7 @@ private:
 
     void showEnsembleMenu (bool forSlotA)
     {
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         if (session == nullptr)
             return;
         const auto eligible = ModelCatalog::ensembleModelsInGroup (activeGroupId);
@@ -5270,7 +5339,7 @@ private:
 
     void chooseEnsembleModel (bool forSlotA, const juce::String& modelId)
     {
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         if (session == nullptr)
             return;
         auto settings = session->getEnsembleSettings();
@@ -5324,10 +5393,12 @@ private:
         g.drawText ("Stemline", 49, 11, 78, 24, juce::Justification::centredLeft, false);
         g.setColour (textSecondary.withAlpha (0.8f));
         g.setFont (uiFont (8.0f, true));
-        const juce::Rectangle<float> araTag (124.0f, 15.0f, 27.0f, 15.0f);
+        const auto tagText = standaloneMode ? juce::String ("DESKTOP") : juce::String ("ARA");
+        const juce::Rectangle<float> araTag (124.0f, 15.0f, standaloneMode ? 47.0f : 27.0f, 15.0f);
         g.setColour (borderSoft);
         g.drawRoundedRectangle (araTag, 2.5f, 1.0f);
-        g.drawText ("ARA", araTag.toNearestInt(), juce::Justification::centred, false);
+        g.setFont (uiFont (7.2f, true));
+        g.drawText (tagText, araTag.toNearestInt(), juce::Justification::centred, false);
         g.setColour (borderSoft);
         g.fillRect (169.0f, 11.0f, 1.0f, 24.0f);
 
@@ -5371,7 +5442,7 @@ private:
         g.setColour (border);
         g.fillRect (footer.getX(), footer.getBottom() - 1.0f, footer.getWidth(), 1.0f);
 
-        const auto session = processor.getSession();
+        const auto session = backend.getSession();
         const auto cache = session != nullptr ? session->getRenderCache() : nullptr;
         const auto status = lastStatus;
         juce::String title, detail;
@@ -5468,8 +5539,9 @@ private:
                 detail = cache->modelName;
                 if (cache->isEnsemble)
                     detail += "  /  " + formatEnsembleSplit (cache->ensembleMix);
-                detail += "  /  " + juce::String (static_cast<int> (cache->stems.size()))
-                        + " stems  /  Drag a stem into your DAW";
+                detail += "  /  " + juce::String (static_cast<int> (cache->stems.size())) + " stems  /  ";
+                detail += standaloneMode ? "Drag a stem to a folder or your DAW"
+                                         : "Drag a stem into your DAW";
                 accent = mint;
                 showProgress = true;
                 progress = 1.0f;
@@ -5491,8 +5563,16 @@ private:
                 detail = cache->modelName;
                 if (cache->isEnsemble)
                     detail += "  /  " + formatEnsembleSplit (cache->ensembleMix);
-                detail += "  /  Drag a stem into your DAW";
+                detail += "  /  ";
+                detail += standaloneMode ? "Drag a stem to a folder or your DAW"
+                                         : "Drag a stem into your DAW";
             }
+        }
+        else if (standaloneMode && ! lastClip.valid)
+        {
+            title = "Open or drop an audio file";
+            detail = "WAV, AIFF, FLAC or MP3  /  Everything runs locally on Metal";
+            accent = amber;
         }
         else if (! araBound || ! lastClip.valid)
         {
@@ -5568,8 +5648,8 @@ private:
     }
 
 public:
-    StemlineAudioProcessorEditor& owner;
-    StemlineAudioProcessor& processor;
+    StemlineEditorView& owner;
+    EditorBackend& backend;
     TrackPanel tracks;
     PillButton exportButton;
     PillButton primaryButton;
@@ -5603,6 +5683,7 @@ public:
     bool playheadPlaying = false;
     bool playheadReported = false;
     bool araBound = false;
+    bool standaloneMode = false;
     bool hasResults = false;
     bool backendReady = false;
     bool ensembleMode = false;
@@ -5625,39 +5706,34 @@ public:
     double toastExpiryMs = 0.0;
 };
 
-StemlineAudioProcessorEditor::StemlineAudioProcessorEditor (StemlineAudioProcessor& p)
-    : juce::AudioProcessorEditor (&p),
-      juce::AudioProcessorEditorARAExtension (&p),
-      stemlineProcessor (p)
+StemlineEditorView::StemlineEditorView (EditorBackend& backend)
+    : editorBackend (backend)
 {
     setOpaque (true);
-    setResizable (true, true);
-    setResizeLimits (900, 680, 1800, 1200);
-    setSize (1080, 760);
-    impl = std::make_unique<EditorImpl> (*this, stemlineProcessor);
+    impl = std::make_unique<EditorImpl> (*this, editorBackend);
     impl->initialise();
     startTimerHz (30);
 }
 
-StemlineAudioProcessorEditor::~StemlineAudioProcessorEditor()
+StemlineEditorView::~StemlineEditorView()
 {
     stopTimer();
     impl.reset();
 }
 
-void StemlineAudioProcessorEditor::paint (juce::Graphics& g)
+void StemlineEditorView::paint (juce::Graphics& g)
 {
     if (impl != nullptr)
         impl->paint (g, getLocalBounds());
 }
 
-void StemlineAudioProcessorEditor::resized()
+void StemlineEditorView::resized()
 {
     if (impl != nullptr)
         impl->layout (getLocalBounds());
 }
 
-void StemlineAudioProcessorEditor::timerCallback()
+void StemlineEditorView::timerCallback()
 {
     if (impl != nullptr)
     {

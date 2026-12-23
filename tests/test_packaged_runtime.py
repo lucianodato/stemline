@@ -65,6 +65,30 @@ class PackagedRuntimeTests(unittest.TestCase):
             self.assertIn('Stemline-NOTICE.txt', pkg_script)
             self.assertIn('THIRD_PARTY_NOTICES.md', pkg_script)
 
+    def test_installer_offers_optional_components(self) -> None:
+        distribution = (ROOT / "packaging" / "Distribution.xml.in").read_text()
+        self.assertIn('customize="always"', distribution)
+        for choice in ("vst3", "au", "standalone"):
+            self.assertIn(f'choice id="{choice}"', distribution)
+            self.assertIn(f'choice id="{choice}" title=', distribution)
+            self.assertIn('selected="true"', distribution)
+        self.assertIn('choice id="standalone" title="Standalone desktop app" selected="true"', distribution)
+        self.assertIn('choice id="vst3" title="VST3 plug-in" selected="true"', distribution)
+        self.assertIn('choice id="au" title="Audio Unit plug-in" selected="true"', distribution)
+        self.assertIn('choice id="runtime" visible="false"', distribution)
+        self.assertIn('Applications/Stemline.app', distribution)
+        for plist in ("component-vst3.plist", "component-au.plist", "component-standalone.plist"):
+            self.assertTrue((ROOT / "packaging" / plist).is_file(), plist)
+        standalone_plist = (ROOT / "packaging" / "component-standalone.plist").read_text()
+        self.assertIn("Applications/Stemline.app", standalone_plist)
+        build_pkg = (ROOT / "scripts" / "build_pkg.sh").read_text()
+        self.assertIn("StemlineDesktop_artefacts/Release/Stemline.app", build_pkg)
+        self.assertIn("component-standalone.plist", build_pkg)
+        self.assertIn("Stemline-${VERSION}-standalone.pkg", build_pkg)
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        self.assertIn("Applications/Stemline.app", workflow)
+        self.assertIn("customize=\"always\"", workflow)
+
     def test_installer_postinstall_clears_gatekeeper_quarantine(self) -> None:
         script_path = ROOT / "packaging" / "scripts" / "postinstall"
         self.assertTrue(script_path.is_file(), "installer postinstall source is missing")
@@ -77,6 +101,7 @@ class PackagedRuntimeTests(unittest.TestCase):
         installed = [
             "Library/Audio/Plug-Ins/Components/Stemline.component",
             "Library/Audio/Plug-Ins/VST3/Stemline.vst3",
+            "Applications/Stemline.app",
             "Library/Application Support/Stemline/runtime",
         ]
         for relative in installed:

@@ -4,6 +4,7 @@
 # Inputs (read-only; nothing in build/ is modified):
 #   build/Stemline_artefacts/Release/AU/Stemline.component      (scripts/build_plugin.sh)
 #   build/Stemline_artefacts/Release/VST3/Stemline.vst3         (scripts/build_plugin.sh)
+#   build/StemlineDesktop_artefacts/Release/Stemline.app        (scripts/build_plugin.sh or build_desktop.sh)
 #   build/StemlineNativeRuntime/                                (scripts/package_native_runtime.sh)
 #
 # Outputs (default dist/):
@@ -13,18 +14,21 @@
 # The installer copies, system-wide:
 #   /Library/Audio/Plug-Ins/Components/Stemline.component
 #   /Library/Audio/Plug-Ins/VST3/Stemline.vst3
+#   /Applications/Stemline.app
 #   /Library/Application Support/Stemline/runtime/{app/native/{bin,lib},licenses,manifest.json}
 #
-# There are no installer choices or distribution scripts. The component
-# package carries one small postinstall (packaging/scripts/postinstall) that
-# strips Gatekeeper quarantine flags from the installed plug-ins and runtime
-# after the user authorises the unsigned installer. Source/AppPaths.cpp falls
-# back to the system-wide runtime when no per-user runtime is present. Model
-# weights are never staged into the package.
+# The shared runtime is always installed. The VST3 plug-in, Audio Unit plug-in
+# and standalone desktop app are separate installer choices, all selected by
+# default and each opt-outable in Installer's Customize view. The runtime
+# package carries one postinstall (packaging/scripts/postinstall) that strips
+# Gatekeeper quarantine flags from every installed payload path after the user
+# authorises the unsigned installer. Source/AppPaths.cpp falls back to the
+# system-wide runtime when no per-user runtime is present. Model weights are
+# never staged into the package.
 #
 # The installer is unsigned by default. Set STEMLINE_INSTALLER_IDENTITY (or
 # --identity) to a "Developer ID Installer: ..." identity to sign the product
-# archive; the plug-in bundles are signed separately by scripts/build_plugin.sh.
+# archive; the bundles are signed separately by scripts/build_plugin.sh.
 # This script does not notarize anything. Without a Developer ID, macOS leaves
 # Gatekeeper approval to each user on their own Mac; the postinstall only
 # clears quarantine from files the authorised installer placed on disk.
@@ -38,8 +42,11 @@ INSTALLER_IDENTITY="${STEMLINE_INSTALLER_IDENTITY:-}"
 SIGN_INSTALLER=1
 KEEP_STAGING="${STEMLINE_KEEP_PKG_STAGING:-0}"
 
-COMPONENT_ID="com.lucianodato.stemline.pkg"
 PRODUCT_ID="com.lucianodato.stemline"
+RUNTIME_ID="com.lucianodato.stemline.runtime"
+VST3_ID="com.lucianodato.stemline.vst3"
+AU_ID="com.lucianodato.stemline.au"
+STANDALONE_ID="com.lucianodato.stemline.standalone"
 MIN_MACOS="15.0"
 # Every helper built by scripts/build_native_mlx.sh must be present.
 HELPERS=(
@@ -56,8 +63,9 @@ usage() {
 Usage: scripts/build_pkg.sh [options]
 
 Build dist/Stemline-<version>-macOS-arm64.pkg and its .sha256 checksum from
-existing Release build products. Run scripts/build_plugin.sh,
-scripts/build_native_mlx.sh and scripts/package_native_runtime.sh first.
+existing Release build products. Run scripts/build_plugin.sh (which builds
+the AU, VST3 and desktop app), scripts/build_native_mlx.sh and
+scripts/package_native_runtime.sh first.
 
 Options:
   --version <x.y.z>     Package version (default: CMake project version).
@@ -85,8 +93,10 @@ Environment:
 Notes:
   * The package is built for Apple silicon only (hostArchitectures=arm64) and
     requires macOS 15.0 or later, matching the prebuilt helpers and MLX wheel.
-  * It installs plug-ins and the native MLX runtime system-wide under /Library
-    and contains no model weights.
+  * It installs the native MLX runtime system-wide under /Library plus the
+    optional AU, VST3 and standalone desktop app selected in Installer's
+    Customize view (all three selected by default) and contains no model
+    weights.
   * The package is unsigned by default, so each user approves it on their own
     Mac. Its postinstall clears Gatekeeper quarantine flags from the installed
     plug-ins and runtime.
@@ -148,9 +158,11 @@ done
 # ---------------------------------------------------------------------------
 [[ -d "$ROOT/packaging/resources" ]] || die "Missing installer resources: $ROOT/packaging/resources"
 [[ -f "$ROOT/packaging/Distribution.xml.in" ]] || die "Missing Distribution template: $ROOT/packaging/Distribution.xml.in"
-[[ -f "$ROOT/packaging/component.plist" ]] || die "Missing component property list: $ROOT/packaging/component.plist"
-/usr/bin/plutil -lint "$ROOT/packaging/component.plist" >/dev/null \
-    || die "packaging/component.plist is not a valid property list."
+for component_plist in component-vst3.plist component-au.plist component-standalone.plist; do
+    [[ -f "$ROOT/packaging/$component_plist" ]] || die "Missing component property list: $ROOT/packaging/$component_plist"
+    /usr/bin/plutil -lint "$ROOT/packaging/$component_plist" >/dev/null \
+        || die "packaging/$component_plist is not a valid property list."
+done
 [[ -s "$ROOT/LICENSE" ]] || die "Missing root LICENSE. Stemline's AGPLv3 licence must be bundled with every installer."
 grep -q 'GNU AFFERO GENERAL PUBLIC LICENSE' "$ROOT/LICENSE" \
     || die "Root LICENSE does not contain the GNU Affero General Public License text; refusing to package."
@@ -162,14 +174,19 @@ BUILD_DIR="$(cd "$BUILD_DIR" && pwd -P)"
 
 AU_BUNDLE="$BUILD_DIR/Stemline_artefacts/Release/AU/Stemline.component"
 VST3_BUNDLE="$BUILD_DIR/Stemline_artefacts/Release/VST3/Stemline.vst3"
+STANDALONE_BUNDLE="$BUILD_DIR/StemlineDesktop_artefacts/Release/Stemline.app"
 AU_BIN="$AU_BUNDLE/Contents/MacOS/Stemline"
 VST3_BIN="$VST3_BUNDLE/Contents/MacOS/Stemline"
+STANDALONE_BIN="$STANDALONE_BUNDLE/Contents/MacOS/Stemline"
 [[ -d "$AU_BUNDLE" ]] || die "Missing AU bundle: $AU_BUNDLE. Run scripts/build_plugin.sh first."
 [[ -d "$VST3_BUNDLE" ]] || die "Missing VST3 bundle: $VST3_BUNDLE. Run scripts/build_plugin.sh first."
+[[ -d "$STANDALONE_BUNDLE" ]] || die "Missing standalone desktop app: $STANDALONE_BUNDLE. Run scripts/build_plugin.sh or scripts/build_desktop.sh first."
 [[ -x "$AU_BIN" ]] || die "AU bundle has no executable at $AU_BIN."
 [[ -x "$VST3_BIN" ]] || die "VST3 bundle has no executable at $VST3_BIN."
+[[ -x "$STANDALONE_BIN" ]] || die "Standalone app has no executable at $STANDALONE_BIN."
 [[ -f "$AU_BUNDLE/Contents/Info.plist" ]] || die "AU bundle has no Contents/Info.plist: $AU_BUNDLE"
 [[ -f "$VST3_BUNDLE/Contents/Info.plist" ]] || die "VST3 bundle has no Contents/Info.plist: $VST3_BUNDLE"
+[[ -f "$STANDALONE_BUNDLE/Contents/Info.plist" ]] || die "Standalone app has no Contents/Info.plist: $STANDALONE_BUNDLE"
 
 RUNTIME_DIR="${RUNTIME_DIR:-$BUILD_DIR/StemlineNativeRuntime}"
 [[ -d "$RUNTIME_DIR" ]] || die "Missing staged native runtime: $RUNTIME_DIR. Run scripts/build_native_mlx.sh then scripts/package_native_runtime.sh first."
@@ -193,8 +210,9 @@ plist_value() {
 }
 AU_VERSION="$(plist_value "$AU_BUNDLE" CFBundleShortVersionString)"
 VST3_VERSION="$(plist_value "$VST3_BUNDLE" CFBundleShortVersionString)"
-if [[ "$AU_VERSION" != "$VERSION" || "$VST3_VERSION" != "$VERSION" ]]; then
-    die "Version mismatch: package version is $VERSION but the built bundles report AU='${AU_VERSION:-missing}' and VST3='${VST3_VERSION:-missing}'. Rebuild with scripts/build_plugin.sh, or pass the version the bundles were built with via --version."
+STANDALONE_VERSION="$(plist_value "$STANDALONE_BUNDLE" CFBundleShortVersionString)"
+if [[ "$AU_VERSION" != "$VERSION" || "$VST3_VERSION" != "$VERSION" || "$STANDALONE_VERSION" != "$VERSION" ]]; then
+    die "Version mismatch: package version is $VERSION but the built products report AU='${AU_VERSION:-missing}', VST3='${VST3_VERSION:-missing}' and Standalone='${STANDALONE_VERSION:-missing}'. Rebuild with scripts/build_plugin.sh, or pass the version the products were built with via --version."
 fi
 
 info "Packaging Stemline $VERSION (CMakeLists.txt reports $CMAKE_VERSION)"
@@ -249,6 +267,7 @@ check_arm64() {
 }
 check_arm64 "AU plug-in" "$AU_BIN"
 check_arm64 "VST3 plug-in" "$VST3_BIN"
+check_arm64 "Standalone desktop app" "$STANDALONE_BIN"
 for helper in "${HELPERS[@]}"; do
     check_arm64 "native helper $helper" "$RUNTIME_DIR/bin/$helper"
 done
@@ -270,6 +289,7 @@ check_macos_floor() {
 }
 check_macos_floor "AU plug-in" "$AU_BIN"
 check_macos_floor "VST3 plug-in" "$VST3_BIN"
+check_macos_floor "Standalone desktop app" "$STANDALONE_BIN"
 for helper in "${HELPERS[@]}"; do
     check_macos_floor "native helper $helper" "$RUNTIME_DIR/bin/$helper"
 done
@@ -298,48 +318,54 @@ cleanup() {
 }
 trap cleanup EXIT
 
-STAGE_ROOT="$STAGE/root"
+STAGE_RUNTIME="$STAGE/root-runtime"
+STAGE_VST3="$STAGE/root-vst3"
+STAGE_AU="$STAGE/root-au"
+STAGE_STANDALONE="$STAGE/root-standalone"
 STAGE_PKGS="$STAGE/pkgs"
 STAGE_RES="$STAGE/resources"
 STAGE_SCRIPTS="$STAGE/scripts"
 AU_REL="Library/Audio/Plug-Ins/Components/Stemline.component"
 VST3_REL="Library/Audio/Plug-Ins/VST3/Stemline.vst3"
+STANDALONE_REL="Applications/Stemline.app"
 RUNTIME_REL="Library/Application Support/Stemline/runtime"
 
 mkdir -p \
-    "$STAGE_ROOT/Library/Audio/Plug-Ins/Components" \
-    "$STAGE_ROOT/Library/Audio/Plug-Ins/VST3" \
-    "$STAGE_ROOT/$RUNTIME_REL/app/native" \
+    "$STAGE_RUNTIME/$RUNTIME_REL/app/native" \
+    "$STAGE_VST3/Library/Audio/Plug-Ins/VST3" \
+    "$STAGE_AU/Library/Audio/Plug-Ins/Components" \
+    "$STAGE_STANDALONE/Applications" \
     "$STAGE_PKGS" "$STAGE_RES" "$STAGE_SCRIPTS"
 
 # ditto keeps bundle structure and symlinks intact; the flags strip resource
 # forks, ACLs, quarantine flags and other xattrs so the payload stays clean.
 DITTO_FLAGS=(--norsrc --noqtn --noacl --noextattr)
-info "Staging plug-in bundles and native runtime"
-/usr/bin/ditto "${DITTO_FLAGS[@]}" "$AU_BUNDLE" "$STAGE_ROOT/$AU_REL"
-/usr/bin/ditto "${DITTO_FLAGS[@]}" "$VST3_BUNDLE" "$STAGE_ROOT/$VST3_REL"
-/usr/bin/ditto "${DITTO_FLAGS[@]}" "$RUNTIME_DIR/bin" "$STAGE_ROOT/$RUNTIME_REL/app/native/bin"
-/usr/bin/ditto "${DITTO_FLAGS[@]}" "$RUNTIME_DIR/lib" "$STAGE_ROOT/$RUNTIME_REL/app/native/lib"
-/usr/bin/ditto "${DITTO_FLAGS[@]}" "$RUNTIME_LICENSES" "$STAGE_ROOT/$RUNTIME_REL/licenses"
-/usr/bin/ditto "${DITTO_FLAGS[@]}" "$RUNTIME_DIR/manifest.json" "$STAGE_ROOT/$RUNTIME_REL/manifest.json"
+info "Staging AU, VST3, standalone app and native runtime"
+/usr/bin/ditto "${DITTO_FLAGS[@]}" "$AU_BUNDLE" "$STAGE_AU/$AU_REL"
+/usr/bin/ditto "${DITTO_FLAGS[@]}" "$VST3_BUNDLE" "$STAGE_VST3/$VST3_REL"
+/usr/bin/ditto "${DITTO_FLAGS[@]}" "$STANDALONE_BUNDLE" "$STAGE_STANDALONE/$STANDALONE_REL"
+/usr/bin/ditto "${DITTO_FLAGS[@]}" "$RUNTIME_DIR/bin" "$STAGE_RUNTIME/$RUNTIME_REL/app/native/bin"
+/usr/bin/ditto "${DITTO_FLAGS[@]}" "$RUNTIME_DIR/lib" "$STAGE_RUNTIME/$RUNTIME_REL/app/native/lib"
+/usr/bin/ditto "${DITTO_FLAGS[@]}" "$RUNTIME_LICENSES" "$STAGE_RUNTIME/$RUNTIME_REL/licenses"
+/usr/bin/ditto "${DITTO_FLAGS[@]}" "$RUNTIME_DIR/manifest.json" "$STAGE_RUNTIME/$RUNTIME_REL/manifest.json"
 
-# Normalise permissions in the copy only: directories traversable, files
+# Normalise permissions in the copies only: directories traversable, files
 # world-readable, existing executable bits preserved. pkgbuild archives them
 # as root:wheel (--ownership recommended).
-chmod -R u+rwX,go+rX "$STAGE_ROOT"
-/usr/bin/xattr -cr "$STAGE_ROOT"
+chmod -R u+rwX,go+rX "$STAGE_RUNTIME" "$STAGE_VST3" "$STAGE_AU" "$STAGE_STANDALONE"
+/usr/bin/xattr -cr "$STAGE_RUNTIME" "$STAGE_VST3" "$STAGE_AU" "$STAGE_STANDALONE"
 
-# Verify the signatures survived staging. build_plugin.sh always signs both
-# bundles (ad-hoc by default), so a failure here means the build outputs are
+# Verify the signatures survived staging. build_plugin.sh always signs every
+# bundle (ad-hoc by default), so a failure here means the build outputs are
 # stale or damaged.
-for rel in "$AU_REL" "$VST3_REL"; do
-    if ! /usr/bin/codesign --verify --deep --strict "$STAGE_ROOT/$rel"; then
-        die "Code signature verification failed for ${rel##*/} after staging. Rebuild both bundles with scripts/build_plugin.sh."
+for staged in "$STAGE_AU/$AU_REL" "$STAGE_VST3/$VST3_REL" "$STAGE_STANDALONE/$STANDALONE_REL"; do
+    if ! /usr/bin/codesign --verify --deep --strict "$staged"; then
+        die "Code signature verification failed for ${staged##*/} after staging. Rebuild the bundle with scripts/build_plugin.sh."
     fi
 done
 
 # Guardrail: no model weights or model directories may enter the package.
-MODEL_LEFTOVERS="$(/usr/bin/find "$STAGE_ROOT" \( -type d -name models -o -type f \( \
+MODEL_LEFTOVERS="$(/usr/bin/find "$STAGE_RUNTIME" "$STAGE_VST3" "$STAGE_AU" "$STAGE_STANDALONE" \( -type d -name models -o -type f \( \
     -iname '*.safetensors' -o -iname '*.ckpt' -o -iname '*.onnx' -o -iname '*.pt' \
     -o -iname '*.pth' -o -iname '*.th' -o -iname '*.gguf' -o -iname '*.ggml' \
     -o -iname '*.mlmodelc' -o -iname '*.mlpackage' \) \) -print)"
@@ -358,40 +384,87 @@ done
 # runtime/licenses/Stemline-AGPL-3.0.txt (via the staged runtime).
 cp "$ROOT/LICENSE" "$STAGE_RES/LICENSE.txt"
 
-# Installer scripts. The postinstall clears Gatekeeper quarantine flags from
-# the files this package installs; it never downloads or modifies other paths.
+# Installer scripts. The runtime component is always installed and carries the
+# postinstall that clears Gatekeeper quarantine flags from every installed
+# component path; it never downloads or modifies unrelated files.
 POSTINSTALL_SRC="$ROOT/packaging/scripts/postinstall"
 [[ -f "$POSTINSTALL_SRC" ]] || die "Missing installer postinstall script: $POSTINSTALL_SRC"
 cp "$POSTINSTALL_SRC" "$STAGE_SCRIPTS/postinstall"
 chmod 755 "$STAGE_SCRIPTS/postinstall"
 
-INSTALL_KB="$(/usr/bin/du -sk "$STAGE_ROOT" | /usr/bin/awk '{print $1}')"
-[[ "$INSTALL_KB" =~ ^[0-9]+$ ]] || die "Could not compute payload size (got '$INSTALL_KB')."
-COMPONENT_PKG="Stemline-${VERSION}-component.pkg"
+size_kb() {
+    local kb
+    kb="$(/usr/bin/du -sk "$1" | /usr/bin/awk '{print $1}')"
+    [[ "$kb" =~ ^[0-9]+$ ]] || die "Could not compute payload size for $1 (got '$kb')."
+    printf '%s' "$kb"
+}
+RUNTIME_KB="$(size_kb "$STAGE_RUNTIME")"
+VST3_KB="$(size_kb "$STAGE_VST3")"
+AU_KB="$(size_kb "$STAGE_AU")"
+STANDALONE_KB="$(size_kb "$STAGE_STANDALONE")"
+RUNTIME_PKG="Stemline-${VERSION}-runtime.pkg"
+VST3_PKG="Stemline-${VERSION}-vst3.pkg"
+AU_PKG="Stemline-${VERSION}-au.pkg"
+STANDALONE_PKG="Stemline-${VERSION}-standalone.pkg"
 sed -e "s/@VERSION@/$VERSION/g" \
-    -e "s/@COMPONENT_ID@/$COMPONENT_ID/g" \
-    -e "s/@COMPONENT_PKG@/$COMPONENT_PKG/g" \
-    -e "s/@INSTALL_KB@/$INSTALL_KB/g" \
+    -e "s/@RUNTIME_ID@/$RUNTIME_ID/g" \
+    -e "s/@VST3_ID@/$VST3_ID/g" \
+    -e "s/@AU_ID@/$AU_ID/g" \
+    -e "s/@STANDALONE_ID@/$STANDALONE_ID/g" \
+    -e "s/@RUNTIME_PKG@/$RUNTIME_PKG/g" \
+    -e "s/@VST3_PKG@/$VST3_PKG/g" \
+    -e "s/@AU_PKG@/$AU_PKG/g" \
+    -e "s/@STANDALONE_PKG@/$STANDALONE_PKG/g" \
+    -e "s/@RUNTIME_KB@/$RUNTIME_KB/g" \
+    -e "s/@VST3_KB@/$VST3_KB/g" \
+    -e "s/@AU_KB@/$AU_KB/g" \
+    -e "s/@STANDALONE_KB@/$STANDALONE_KB/g" \
     "$ROOT/packaging/Distribution.xml.in" > "$STAGE/Distribution.xml"
 if [[ -x /usr/bin/xmllint ]]; then
     /usr/bin/xmllint --noout "$STAGE/Distribution.xml" || die "Generated Distribution.xml is not well-formed XML."
 fi
 
 # ---------------------------------------------------------------------------
-# Build the component package and the product archive
+# Build the component packages and the product archive
 # ---------------------------------------------------------------------------
-info "Building component package (payload footprint ${INSTALL_KB} KB)"
-# packaging/component.plist pins both bundles to their exact system-wide paths
-# (BundleIsRelocatable=false) on every build host, including macOS 15 runners.
+info "Building component packages (runtime ${RUNTIME_KB} KB, VST3 ${VST3_KB} KB, AU ${AU_KB} KB, standalone ${STANDALONE_KB} KB)"
 /usr/bin/pkgbuild \
-    --root "$STAGE_ROOT" \
+    --root "$STAGE_RUNTIME" \
     --scripts "$STAGE_SCRIPTS" \
-    --component-plist "$ROOT/packaging/component.plist" \
-    --identifier "$COMPONENT_ID" \
+    --identifier "$RUNTIME_ID" \
     --version "$VERSION" \
     --ownership recommended \
     --install-location "/" \
-    "$STAGE_PKGS/$COMPONENT_PKG"
+    "$STAGE_PKGS/$RUNTIME_PKG"
+
+# Each bundle component uses its own component plist so it lands at the exact
+# system-wide path on every build host, including macOS 15 runners.
+/usr/bin/pkgbuild \
+    --root "$STAGE_VST3" \
+    --component-plist "$ROOT/packaging/component-vst3.plist" \
+    --identifier "$VST3_ID" \
+    --version "$VERSION" \
+    --ownership recommended \
+    --install-location "/" \
+    "$STAGE_PKGS/$VST3_PKG"
+
+/usr/bin/pkgbuild \
+    --root "$STAGE_AU" \
+    --component-plist "$ROOT/packaging/component-au.plist" \
+    --identifier "$AU_ID" \
+    --version "$VERSION" \
+    --ownership recommended \
+    --install-location "/" \
+    "$STAGE_PKGS/$AU_PKG"
+
+/usr/bin/pkgbuild \
+    --root "$STAGE_STANDALONE" \
+    --component-plist "$ROOT/packaging/component-standalone.plist" \
+    --identifier "$STANDALONE_ID" \
+    --version "$VERSION" \
+    --ownership recommended \
+    --install-location "/" \
+    "$STAGE_PKGS/$STANDALONE_PKG"
 
 PRODUCTBUILD_ARGS=(
     --distribution "$STAGE/Distribution.xml"
@@ -412,10 +485,22 @@ fi
 STAGED_PKG="$STAGE/Stemline-${VERSION}-macOS-arm64.pkg"
 /usr/bin/productbuild "${PRODUCTBUILD_ARGS[@]}" "$STAGED_PKG"
 
-# Sanity check the archive before publishing it to dist/.
-/usr/sbin/pkgutil --payload-files "$STAGED_PKG" > "$STAGE/payload-files.txt" \
-    || die "productbuild produced a package that pkgutil cannot read."
-for expected in "Stemline.component/Contents/MacOS/Stemline" "Stemline.vst3/Contents/MacOS/Stemline" "runtime/app/native/bin/stemline-mlx-native" "runtime/licenses/Stemline-AGPL-3.0.txt" "runtime/licenses/Stemline-NOTICE.txt"; do
+# Sanity check every component payload before publishing the product archive
+# to dist/. (pkgutil --payload-files on a multi-component product archive only
+# reports one component, so list each built component package directly.)
+: > "$STAGE/payload-files.txt"
+for component_pkg in "$RUNTIME_PKG" "$VST3_PKG" "$AU_PKG" "$STANDALONE_PKG"; do
+    /usr/sbin/pkgutil --payload-files "$STAGE_PKGS/$component_pkg" >> "$STAGE/payload-files.txt" \
+        || die "pkgutil cannot read built component package: $component_pkg"
+done
+for expected in \
+    "Stemline.component/Contents/MacOS/Stemline" \
+    "Stemline.vst3/Contents/MacOS/Stemline" \
+    "Stemline.app/Contents/MacOS/Stemline" \
+    "Stemline.app/Contents/Resources/AppIcon.icns" \
+    "runtime/app/native/bin/stemline-mlx-native" \
+    "runtime/licenses/Stemline-AGPL-3.0.txt" \
+    "runtime/licenses/Stemline-NOTICE.txt"; do
     grep -q "$expected" "$STAGE/payload-files.txt" \
         || die "Built package payload is missing expected path containing: $expected"
 done
@@ -423,18 +508,36 @@ if grep -Eq 'models/|\.(safetensors|ckpt|onnx|pt|pth|th|gguf|ggml)$' "$STAGE/pay
     die "Built package payload unexpectedly contains model weights or a models directory."
 fi
 
-# The component package must carry the executable postinstall that clears
-# Gatekeeper quarantine from the installed payload. Expand the product archive
-# without unpacking Payload to check the script really made it into the .pkg.
+# The always-installed runtime component must carry the executable postinstall
+# that clears Gatekeeper quarantine from every installed payload path. Expand
+# the product archive without unpacking Payload to check the script, all four
+# component packages and the optional component choices really made it into
+# the .pkg.
 VERIFY_EXPANDED="$STAGE/expanded-product"
 /usr/sbin/pkgutil --expand "$STAGED_PKG" "$VERIFY_EXPANDED" \
     || die "Could not expand the built product archive for postinstall verification."
-VERIFY_POSTINSTALL="$VERIFY_EXPANDED/Stemline-${VERSION}-component.pkg/Scripts/postinstall"
-[[ -x "$VERIFY_POSTINSTALL" ]] \
-    || die "Built package is missing the executable postinstall script at ${VERIFY_POSTINSTALL##*/}."
+for component_pkg in "$RUNTIME_PKG" "$VST3_PKG" "$AU_PKG" "$STANDALONE_PKG"; do
+    verify_name="${component_pkg%.pkg}.pkg"
+    [[ -d "$VERIFY_EXPANDED/$verify_name" ]] \
+        || die "Built product archive is missing component package: $verify_name"
+done
+VERIFY_DISTRIBUTION="$VERIFY_EXPANDED/Distribution"
+[[ -f "$VERIFY_DISTRIBUTION" ]] \
+    || die "Built product archive is missing its Distribution file."
+for choice in vst3 au standalone; do
+    grep -q "choice id=\"$choice\"" "$VERIFY_DISTRIBUTION" \
+        || die "Built product archive is missing the $choice installer choice."
+    grep -q "choice id=\"$choice\"[^>]*selected=\"true\"" "$VERIFY_DISTRIBUTION" \
+        || die "Built product archive does not select $choice by default (or does not allow opting out)."
+done
+grep -q 'customize="always"' "$VERIFY_DISTRIBUTION" \
+    || die "Built product archive does not present the optional-component choices."
+VERIFY_POSTINSTALL="$(/usr/bin/find "$VERIFY_EXPANDED" -path '*/Scripts/postinstall' -type f -perm -111 -print -quit)"
+[[ -n "$VERIFY_POSTINSTALL" ]] \
+    || die "Built package is missing the executable postinstall script under the expanded product archive."
 grep -q '/usr/bin/xattr -cr' "$VERIFY_POSTINSTALL" \
     || die "Built package postinstall does not clear quarantine attributes with xattr -cr."
-for expected_path in "$AU_REL" "$VST3_REL" "$RUNTIME_REL"; do
+for expected_path in "$AU_REL" "$VST3_REL" "$STANDALONE_REL" "$RUNTIME_REL"; do
     grep -Fq "$expected_path" "$VERIFY_POSTINSTALL" \
         || die "Built package postinstall does not cover $expected_path."
 done
@@ -455,9 +558,10 @@ echo "  sha256: $SHA256"
 echo
 echo "Verify checksum:  (cd \"$DIST_DIR\" && shasum -a 256 -c \"$(basename "$OUT_SHA")\")"
 echo "Inspect payload:  /usr/sbin/pkgutil --payload-files \"$OUT_PKG\""
-echo "Installs:         /Library/Audio/Plug-Ins/Components/Stemline.component"
-echo "                  /Library/Audio/Plug-Ins/VST3/Stemline.vst3"
-echo "                  /Library/Application Support/Stemline/runtime/"
+echo "Installs:         /Library/Audio/Plug-Ins/Components/Stemline.component  (optional, selected by default)"
+echo "                  /Library/Audio/Plug-Ins/VST3/Stemline.vst3  (optional, selected by default)"
+echo "                  /Applications/Stemline.app  (optional, selected by default)"
+echo "                  /Library/Application Support/Stemline/runtime/  (required)"
 echo "No model weights are included."
 if [[ "$SIGNED_INSTALLER" == "1" ]]; then
     echo "Installer signing: signed with '$INSTALLER_IDENTITY' (this script does not notarize)."

@@ -16,6 +16,7 @@ ROOT="${STEMLINE_INSTALL_ROOT:-}"
 for relative in \
     "Library/Audio/Plug-Ins/Components/Stemline.component" \
     "Library/Audio/Plug-Ins/VST3/Stemline.vst3" \
+    "Applications/Stemline.app" \
     "Library/Application Support/Stemline/runtime"
 do
     target="$ROOT/$relative"

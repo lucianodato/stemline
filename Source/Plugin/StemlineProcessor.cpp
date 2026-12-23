@@ -5,7 +5,7 @@
 #include "Engine/SeparationJob.h"
 #include "Engine/StemFiles.h"
 #include "ModelCatalog.h"
-#include "UI/StemlineEditor.h"
+#include "Plugin/StemlinePluginEditor.h"
 
 #include <algorithm>
 #include <cmath>

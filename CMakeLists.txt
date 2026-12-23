@@ -106,6 +106,7 @@ juce_add_plugin(Stemline
 
 target_sources(Stemline PRIVATE
     Source/Plugin/StemlineProcessor.cpp
+    Source/Plugin/StemlinePluginEditor.cpp
     Source/UI/StemlineEditor.cpp
     Source/ARA/StemlineDocumentController.cpp
     Source/ARA/StemlinePlaybackRenderer.cpp
@@ -133,6 +134,48 @@ target_link_libraries(Stemline
 )
 
 juce_generate_juce_header(Stemline)
+
+# Standalone desktop app: the same editor, model manager and native engines
+# without a DAW or ARA host. It opens/drops audio files, plays the original or
+# cached stems through the default output device and drags stems/mixes out.
+juce_add_gui_app(StemlineDesktop
+    PRODUCT_NAME "Stemline"
+    COMPANY_NAME "Luciano Dato"
+    BUNDLE_ID "com.lucianodato.stemline.desktop"
+    VERSION "${PROJECT_VERSION}"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resources/StemlineIcon.png"
+    DOCUMENT_EXTENSIONS wav aif aiff flac mp3 m4a ogg
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE
+    DESCRIPTION "Standalone Apple Silicon stem separation"
+)
+
+target_sources(StemlineDesktop PRIVATE
+    Source/Desktop/DesktopApp.cpp
+    Source/Desktop/StandaloneBackend.cpp
+    Source/UI/StemlineEditor.cpp
+)
+
+target_include_directories(StemlineDesktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+target_compile_definitions(StemlineDesktop
+    PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_MODAL_LOOPS_PERMITTED=0
+        JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:StemlineDesktop,JUCE_PRODUCT_NAME>"
+        JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:StemlineDesktop,JUCE_VERSION>"
+)
+target_link_libraries(StemlineDesktop
+    PRIVATE
+        stemline_core
+        juce::juce_audio_devices
+        juce::juce_audio_formats
+        juce::juce_gui_basics
+        juce::juce_gui_extra
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+)
 
 option(STEMLINE_BUILD_TESTS "Build Stemline's native engine unit tests" OFF)
 if(STEMLINE_BUILD_TESTS)

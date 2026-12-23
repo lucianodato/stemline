@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Configure and build Stemline's AU and VST3 ARA bundles (Release, Ninja).
+# Configure and build Stemline's AU and VST3 ARA bundles and standalone
+# desktop app (Release, Ninja).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -69,8 +70,16 @@ fi
 /usr/bin/codesign "${CODESIGN_ARGS[@]}" "$AU_BUNDLE"
 /usr/bin/codesign "${CODESIGN_ARGS[@]}" "$VST3_BUNDLE"
 
+APP_BUNDLE="$BUILD_DIR/StemlineDesktop_artefacts/Release/Stemline.app"
+if [[ -d "$APP_BUNDLE" ]]; then
+    /usr/bin/codesign "${CODESIGN_ARGS[@]}" "$APP_BUNDLE"
+fi
+
 echo
-echo "Built bundles:"
+echo "Built:"
 echo "  $AU_BUNDLE"
 echo "  $VST3_BUNDLE"
+if [[ -d "$APP_BUNDLE" ]]; then
+    echo "  $APP_BUNDLE"
+fi
 echo "Install for this user with: scripts/install_local.sh"

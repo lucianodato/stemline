@@ -91,6 +91,28 @@ void testDropFileUsesFriendlyNameAndRefreshesContent()
     CHECK (! missingDrop.existsAsFile());
     CHECK (error.contains ("missing"));
 
+    // Dragging with move (Finder to Desktop or another folder) moves the
+    // friendly-named hard link away. The cached WAV must stay intact and the
+    // next drag must recreate the drop link with the same audio.
+    const auto movedDir = root.getChildFile ("Desktop");
+    CHECK (movedDir.createDirectory());
+    CHECK (dropFile.moveFileTo (movedDir.getChildFile (dropFile.getFileName())));
+    CHECK (! dropFile.existsAsFile());
+    CHECK (source.existsAsFile());
+    error.clear();
+    CHECK (prepareStemDropFile (source, dropDir, "My Song.wav", "Vocals", dropFile, error));
+    CHECK (error.isEmpty());
+    CHECK (dropFile.existsAsFile());
+    CHECK (dropFile.loadFileAsString().trim() == "second cached version");
+    CHECK (movedDir.getChildFile (dropFile.getFileName()).existsAsFile());
+    CHECK (movedDir.getChildFile (dropFile.getFileName()).loadFileAsString().trim() == "second cached version");
+#if JUCE_MAC || JUCE_LINUX
+    CHECK (::stat (source.getFullPathName().toRawUTF8(), &sourceStat) == 0);
+    CHECK (::stat (dropFile.getFullPathName().toRawUTF8(), &dropStat) == 0);
+    CHECK (sourceStat.st_dev == dropStat.st_dev);
+    CHECK (sourceStat.st_ino == dropStat.st_ino);
+#endif
+
     root.deleteRecursively();
 }
 } // namespace

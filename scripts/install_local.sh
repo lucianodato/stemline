@@ -41,6 +41,14 @@ rm -rf "$AU_DST" "$VST_DST"
 cp -R "$AU_SRC" "$AU_DST"
 cp -R "$VST_SRC" "$VST_DST"
 
+APP_SRC="$BUILD_DIR/StemlineDesktop_artefacts/Release/Stemline.app"
+APP_DST="$HOME/Applications/Stemline.app"
+if [[ -d "$APP_SRC" ]]; then
+    mkdir -p "$(dirname "$APP_DST")"
+    rm -rf "$APP_DST"
+    cp -R "$APP_SRC" "$APP_DST"
+fi
+
 # Install the runtime as an independent copy in Application Support. The
 # plug-in never reads the checkout, its .venv, or uv's cache. APFS cloning is
 # fast and copy-on-write; other filesystems fall back to a regular copy.
@@ -99,5 +107,8 @@ rm -f "$DATA_DIR/models/htdemucs-4/htdemucs-native-f16.ggml"
 echo "Installed:"
 echo "  $AU_DST"
 echo "  $VST_DST"
+if [[ -d "$APP_DST" ]]; then
+    echo "  $APP_DST  (standalone desktop app)"
+fi
 echo "  $RUNTIME_DST  ($([[ "$NATIVE_ONLY" == "1" || "$NATIVE_ONLY" == "true" ]] && echo 'native-only backend: BS-RoFormer, SCNet, HTDemucs, MDX23C DrumSep and MelBand De-Reverb/De-Noise on native MLX Metal' || echo 'self-contained native + optional Python backend'))"
 echo "Restart REAPER (or rescan plug-ins) before inserting the new build."
