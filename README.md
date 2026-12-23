@@ -1,8 +1,8 @@
 # Stemline
 
-**Local, Apple Silicon stem separation inside your DAW.**
+**Local, Apple Silicon stem separation inside your DAW or standalone.**
 
-Stemline is a macOS ARA plug-in (Audio Unit and VST3) that separates an audio clip into stems on your Mac's GPU, right on the DAW timeline. Pick a model inside the plug-in, download it, separate the clip, then balance, compare, drag stems into the DAW or export WAVs. Everything runs locally: no Python installation, no cloud service and no account.
+Stemline is a macOS ARA plug-in (Audio Unit and VST3) and a standalone desktop app that separate audio into stems on your Mac's GPU. Pick a model, download it, separate the clip or file, then balance, compare, drag stems into the DAW or a Finder folder, or export WAVs. Everything runs locally: no Python installation, no cloud service and no account.
 
 ![Stemline's track surface running as a VST3 ARA effect in REAPER 7.86](docs/images/stemline-overview.webp)
 
@@ -16,7 +16,8 @@ Stemline is a macOS ARA plug-in (Audio Unit and VST3) that separates an audio cl
 - **Ensemble:** blend any two of the three 4-stem models with a MIX slider. Re-blending cached results is fast and does not run the models again.
 - **Live waveforms while it works:** the original clip's waveform appears before separation starts; predicted stems fill in as each chunk is delivered, with real progress and a Cancel button.
 - **Mix in the plug-in:** per-stem faders, mute/solo and an Original A/B control. These changes are real-time and need no re-render.
-- **Drag or export:** drag a ready stem lane, or a ready custom mix, straight into the DAW. **Export WAVs** also writes individual stems and custom mixes such as Drumless or Bassless as 32-bit float WAVs.
+- **Drag or export:** drag a ready stem lane, or a ready custom mix, straight into the DAW, onto the Desktop or into any Finder folder (moving works; the cached stem stays available). **Export WAVs** also writes individual stems and custom mixes such as Drumless or Bassless as 32-bit float WAVs.
+- **Standalone desktop app:** open a WAV, AIFF, FLAC or MP3 file (or drop it on the window), separate it with the same models and native Metal helpers, audition the original or stems with the mixer, then export or drag files out. No DAW or ARA host is required.
 - **Stays local:** model weights are downloaded from their publishers, SHA-256 verified and converted locally. No weights are bundled with Stemline.
 - **Restores with your project:** the selected model, cached stems, ensemble mix and mixer state are saved in the ARA archive; reopening the REAPER project restores them without re-rendering.
 
@@ -25,7 +26,7 @@ Outside ARA, or before binding, the plug-in passes audio through untouched.
 ## Requirements
 
 - **Apple Silicon Mac (arm64).** The prebuilt release installer requires **macOS 15 or newer**; it was verified on macOS 27.2.1, Apple M4, 16 GB.
-- An **ARA host**. REAPER 7.86 is the host exercised here through VST3. The AU is installed too, but has not been host-tested.
+- An **ARA host** for the AU/VST3 plug-ins. REAPER 7.86 is the host exercised here through VST3; the AU is installed too but has not been host-tested. The **standalone desktop app** needs no DAW or ARA host.
 - **Internet and disk space for models** (see [Models](#models)); converted weights take additional local space.
 - Memory for rendered stems: cached stems are held in RAM, so long clips and larger models need more time and memory. Start with short clips while evaluating.
 
@@ -41,21 +42,31 @@ Outside ARA, or before binding, the plug-in passes audio through untouched.
    shasum -a 256 -c Stemline-<version>-macOS-arm64.pkg.sha256
    ```
 
-4. **Control-click (or right-click) the `.pkg` and choose Open**, then follow the installer and authorize it with an administrator password. (Because the package is unsigned, a plain double-click may be stopped by Gatekeeper the first time.) You can also run from a terminal:
+4. **Control-click (or right-click) the `.pkg` and choose Open**, then follow the installer and authorize it with an administrator password. (Because the package is unsigned, a plain double-click may be stopped by Gatekeeper the first time.) The installer shows a Customize step where the **VST3 plug-in**, **Audio Unit plug-in** and **Standalone desktop app** are all selected by default and can each be deselected; the shared native runtime is required. You can also run from a terminal:
 
    ```bash
    sudo installer -pkg Stemline-<version>-macOS-arm64.pkg -target /
    ```
 
-   It installs:
+   It installs (AU/VST3/app are optional and selected by default):
    - `/Library/Audio/Plug-Ins/VST3/Stemline.vst3` — VST3 (the host-tested route)
    - `/Library/Audio/Plug-Ins/Components/Stemline.component` — Audio Unit
-   - `/Library/Application Support/Stemline/runtime/` — native MLX/Metal runtime, helpers and licences
+   - `/Applications/Stemline.app` — standalone desktop app
+   - `/Library/Application Support/Stemline/runtime/` — required native MLX/Metal runtime, helpers and licences
 
 5. Release packages are ad-hoc signed only and not Developer ID signed or notarized. Once you approve the installer, its post-install step clears Gatekeeper quarantine flags from the installed AU, VST3 and native runtime, so the plug-ins can load without a separate approval. If macOS still warns, allow Stemline under **System Settings → Privacy & Security**, then restart your DAW.
 6. No model weights are included in the installer; download the model you want inside the plug-in.
 
-### 2. Separate a clip in REAPER
+### 2. Use the standalone desktop app (optional)
+
+The standalone app reuses the installed native runtime and models; it does not need REAPER.
+
+1. The release installer includes the standalone app as a selected-by-default, opt-outable choice (`/Applications/Stemline.app`). For a local build, run `scripts/build_desktop.sh` (or `scripts/build_plugin.sh`) and `scripts/install_local.sh`, which copies it to `~/Applications/Stemline.app`. You can also run the built app from `build/StemlineDesktop_artefacts/Release/Stemline.app`.
+2. Open the app, press **Open audio...** or drop a mono/stereo WAV, AIFF, FLAC, MP3, M4A or OGG file anywhere on the window.
+3. Choose a model, press **Separate clip**, and use **Play**/**Pause** to audition the original or stems. Use **Original**, the per-lane faders, mute and solo as in the plug-in.
+4. Drag any ready stem lane or READY mix onto the Desktop or into any Finder folder, or use **Export WAVs**. Dragging moves the friendly-named drag file; the cached copy stays inside Stemline so the same stem or mix can be dragged again.
+
+### 3. Separate a clip in REAPER
 
 1. Open REAPER and put a mono or stereo audio item on a track. Time-stretched items are not supported.
 2. Open the track's FX browser and add **VST3: Stemline (Luciano Dato)**. REAPER binds it in ARA mode automatically.
@@ -89,7 +100,7 @@ Weights are **not bundled** and remain under their publishers' terms; several mo
 - Time-stretched items are explicitly unsupported and fail with a clear warning. One ARA source per plug-in instance, mono or stereo, up to 3 hours.
 - Stems are fully decoded into RAM. Very long clips, ensembles and larger models need more memory and time; the first run of a model is slower while weights load.
 - Output is 32-bit float WAV at the renderer rate, not the source's bit depth. Exported mixes are straight unity-gain sums of the selected stems; monitor faders, mute, solo and Original do not affect them.
-- The installer is unsigned and the bundles are ad-hoc signed only. Developer ID signing and notarization are not done yet; each user approves the installer on their own Mac, and its post-install step clears Gatekeeper quarantine flags from the installed files. There is no auto-updater or standalone desktop app.
+- The installer is unsigned and the bundles are ad-hoc signed only. Developer ID signing and notarization are not done yet; each user approves the installer on their own Mac, and its post-install step clears Gatekeeper quarantine flags from the installed files. There is no auto-updater.
 
 ## Build from source
 
@@ -102,7 +113,8 @@ cd stemline
 ./scripts/bootstrap_backend.sh       # development Python 3.12 environment
 ./scripts/package_backend.sh         # stages the Python/MLX runtime (also supplies MLX headers/libs)
 ./scripts/build_native_mlx.sh        # native MLX helpers + C++ model converter
-./scripts/build_plugin.sh            # Release AU + VST3 build (ad-hoc signed)
+./scripts/build_plugin.sh            # Release AU + VST3 + desktop app build (ad-hoc signed)
+./scripts/build_desktop.sh            # Desktop app only
 ./scripts/install_local.sh           # per-user install of the bundles + native runtime
 ```
 

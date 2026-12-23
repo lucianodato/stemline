@@ -11,11 +11,12 @@
 <p>An Apple&nbsp;silicon Mac (arm64) running macOS 15.0 (Sequoia) or later. The packaged native helpers are built against MLX 0.33.0's macOS 15 arm64 wheel, so they do not run on older macOS versions.</p>
 
 <h2>What this installer installs</h2>
-<p>Everything is installed system-wide, for all users of this Mac:</p>
+<p>Everything is installed system-wide, for all users of this Mac. The shared runtime is required; the AU plug-in, VST3 plug-in and standalone desktop app are separate installer choices, all selected by default and each opt-outable in the <b>Customize</b> step:</p>
 <ul>
-    <li><code>/Library/Audio/Plug-Ins/Components/Stemline.component</code> &mdash; Audio Unit (ARA) plug-in</li>
-    <li><code>/Library/Audio/Plug-Ins/VST3/Stemline.vst3</code> &mdash; VST3 (ARA) plug-in</li>
-    <li><code>/Library/Application Support/Stemline/runtime/</code> &mdash; the native Apple MLX separation runtime:
+    <li><code>/Library/Audio/Plug-Ins/Components/Stemline.component</code> &mdash; Audio Unit (ARA) plug-in (optional, selected by default)</li>
+    <li><code>/Library/Audio/Plug-Ins/VST3/Stemline.vst3</code> &mdash; VST3 (ARA) plug-in (optional, selected by default)</li>
+    <li><code>/Applications/Stemline.app</code> &mdash; standalone desktop app (optional, selected by default)</li>
+    <li><code>/Library/Application Support/Stemline/runtime/</code> &mdash; the required native Apple MLX separation runtime:
         <ul>
             <li><code>app/native/bin/</code> &mdash; five native MLX helpers and the local model converter: <code>stemline-mlx-native</code>, <code>stemline-mlx-scnet</code>, <code>stemline-mlx-htdemucs</code>, <code>stemline-mlx-mdx23c</code>, <code>stemline-mlx-melband</code>, <code>stemline-model-convert</code></li>
             <li><code>app/native/lib/</code> &mdash; <code>libmlx.dylib</code>, <code>libjaccl.dylib</code>, <code>mlx.metallib</code></li>
@@ -28,8 +29,8 @@
 <h2>Models are downloaded separately</h2>
 <p>No model weights are bundled in this installer or in the runtime. The first time you select a model, Stemline downloads the original checkpoint from its publisher after you confirm it, verifies its size and SHA-256, and converts it locally on your Mac with <code>stemline-model-convert</code>. Downloaded originals and converted weights live per user under <code>~/Library/Application Support/Stemline/models</code>. An internet connection is needed the first time each model is used.</p>
 
-<h2>Which runtime the plug-in uses</h2>
-<p>Stemline resolves its runtime in this order:</p>
+<h2>Which runtime Stemline uses</h2>
+<p>The plug-in and the standalone desktop app resolve the shared runtime in this order:</p>
 <ol>
     <li>The <code>STEMLINE_RUNTIME_DIR</code> environment variable, if set during development.</li>
     <li><code>~/Library/Application Support/Stemline/runtime</code>, if that per-user directory exists (for example after running <code>scripts/install_local.sh</code>). A per-user runtime takes precedence over this system-wide installation.</li>
@@ -42,10 +43,10 @@
 <p><code>/Library/Application Support/Stemline/runtime/licenses/THIRD_PARTY_NOTICES.md</code> lists the third-party components and their terms; the accompanying licence texts cover MLX, the Celemony ARA SDK, MSST, Demucs, SCNet and mlx-audio-separator. Third-party components remain under their own licences. Trained model weights are not distributed with Stemline and are not licensed under the AGPL.</p>
 
 <h2>Uninstall</h2>
-<p>Quit your DAW, then delete <code>/Library/Audio/Plug-Ins/Components/Stemline.component</code>, <code>/Library/Audio/Plug-Ins/VST3/Stemline.vst3</code> and <code>/Library/Application Support/Stemline</code>. Your downloaded models and other per-user data under <code>~/Library/Application Support/Stemline</code> are not removed by the installer; delete that folder too if you want to reclaim the space.</p>
+<p>Quit your DAW and Stemline, then delete <code>/Library/Audio/Plug-Ins/Components/Stemline.component</code>, <code>/Library/Audio/Plug-Ins/VST3/Stemline.vst3</code>, <code>/Applications/Stemline.app</code> and <code>/Library/Application Support/Stemline</code>. Your downloaded models and other per-user data under <code>~/Library/Application Support/Stemline</code> are not removed by the installer; delete that folder too if you want to reclaim the space.</p>
 
 <h2>Signing and Gatekeeper</h2>
 <p>Stemline's automatic builds use ad-hoc plug-in signatures and an installer package that is not Developer ID signed or notarized by Apple. Gatekeeper may therefore warn when you open this installer on another Mac. To pass the initial prompt, Control-click (or right-click) the downloaded <code>.pkg</code> in Finder and choose <b>Open</b>, then authorize the installation with an administrator password; if macOS still blocks it, allow it under System&nbsp;Settings &gt; Privacy&nbsp;&amp;&nbsp;Security.</p>
-<p>Once you approve the installer, its post-install step clears Gatekeeper quarantine flags from the installed AU, VST3 and native runtime files, so they can load in your DAW without a separate per-file approval. This only cleans up the files Stemline installs; it does not make the package signed or notarized. Developer ID signed and notarized builds are not yet provided.</p>
+<p>Once you approve the installer, its post-install step clears Gatekeeper quarantine flags from the installed AU, VST3, standalone app and native runtime files, so they can load without a separate per-file approval. This only cleans up the files Stemline installs; it does not make the package signed or notarized. Developer ID signed and notarized builds are not yet provided.</p>
 </body>
 </html>

@@ -2,6 +2,7 @@
 
 #include "Engine/RenderedMixdownLibrary.h"
 #include "Engine/Session.h"
+#include "UI/EditorBackend.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_processors_headless/utilities/ARA/juce_AudioProcessor_ARAExtensions.h>
@@ -20,7 +21,8 @@ class StemlineAudioProcessorEditor;
     plug-in never inserts silence into a normal insert slot.
 */
 class StemlineAudioProcessor final : public juce::AudioProcessor,
-                                     public juce::AudioProcessorARAExtension
+                                     public juce::AudioProcessorARAExtension,
+                                     public EditorBackend
 {
 public:
     StemlineAudioProcessor();
@@ -57,18 +59,18 @@ public:
     /** The Session shared with the bound ARA renderer, or a local fallback if
         this instance is not attached to an ARA host.
     */
-    std::shared_ptr<Session> getSession() const;
+    std::shared_ptr<Session> getSession() const override;
     StemlineDocumentController* getAraController() const noexcept;
-    bool isAraBound() const noexcept { return getAraController() != nullptr; }
+    bool isAraBound() const noexcept override { return getAraController() != nullptr; }
 
     // All four are called on the message thread by the editor.
-    void startSeparation();
+    void startSeparation() override;
     /** Re-blends the current ensemble cache at the Session's mix amount
         without rerunning either model. Returns false if that is not possible.
     */
-    bool startEnsembleReblend();
-    void cancelSeparation();
-    bool isJobRunning() const noexcept;
+    bool startEnsembleReblend() override;
+    void cancelSeparation() override;
+    bool isJobRunning() const noexcept override;
     bool exportStemsTo (const juce::File& destinationDirectory, juce::String& error) const;
     /** Exports the individual stems (optionally) and custom additive mixes to
         destinationDirectory. Each rendered mix is also kept under the cached
@@ -86,7 +88,7 @@ public:
                            bool includeIndividualStems,
                            std::vector<mixdown::RenderedMixdown>& renderedMixdowns,
                            int& stemsExported,
-                           juce::String& error);
+                           juce::String& error) override;
     /** Mixdowns rendered for the current cache generation, ready to export
         again or drag. Records from an earlier result or ensemble re-blend are
         discarded automatically. A record whose cached and drag files are both
@@ -104,36 +106,30 @@ public:
           Could not recreate the drag file for "Drumless"; export the mix again to restore dragging.
         Sentences are joined with a single space when several apply.
     */
-    std::vector<mixdown::RenderedMixdown> getRenderedMixdowns (juce::String* notice = nullptr);
+    std::vector<mixdown::RenderedMixdown> getRenderedMixdowns (juce::String* notice = nullptr) override;
     /** Forgets a rendered mix and removes its cached/drop files. Copies in a
         folder the user chose for export are left untouched, as are other
         READY rows and any unrelated files. Safe when only one of the record's
         cached/drop files is still present.
     */
-    void removeRenderedMixdown (const juce::String& recipeId);
+    void removeRenderedMixdown (const juce::String& recipeId) override;
     /** Returns a friendly-named WAV in the cached job's drop folder for a
         completed stem. The audio is linked from the cache, not re-exported,
         so native drag-and-drop can begin immediately. Returns an invalid file
         and sets error when no such stem is ready.
     */
-    juce::File getStemDropFile (const juce::String& stemId, juce::String& error) const;
+    juce::File getStemDropFile (const juce::String& stemId, juce::String& error) const override;
 
     /** Requests a seek in the ARA host from the plug-in's own timeline.
         Called on the message thread by the editor while the user clicks or
         drags the playhead, ruler or source lane. appliedFraction is the
         mapped position after clamping to the clip's playback regions.
     */
-    bool requestSeekToClipFraction (float requestedFraction, float& appliedFraction, bool sendToHost, bool resumePlayback);
+    bool requestSeekToClipFraction (float requestedFraction, float& appliedFraction, bool sendToHost, bool resumePlayback) override;
 
-    struct PolledTransportCursor
-    {
-        bool available = false;
-        bool valid = false;
-        bool playing = false;
-        float clipFraction = -1.0f;
-    };
+    using PolledTransportCursor = EditorBackend::PolledTransportCursor;
     /** Polls host transport for a paired ARA renderer's clip mapping. */
-    PolledTransportCursor pollTransportCursor() const noexcept;
+    PolledTransportCursor pollTransportCursor() const noexcept override;
 
 private:
     /** The PlaybackRenderer bound to this editor instance, directly or via its

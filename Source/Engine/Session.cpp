@@ -93,6 +93,29 @@ ClipInfo Session::getClipInfo() const
     return clip;
 }
 
+void Session::clearResult()
+{
+    {
+        const juce::ScopedLock guard (stateLock);
+        clip = {};
+        status = {};
+    }
+    {
+        const juce::ScopedLock guard (cacheLock);
+        renderCache.reset();
+    }
+    {
+        const juce::ScopedLock guard (waveformLock);
+        sourceWaveform.reset();
+        partialWaveform.reset();
+        finalWaveform.reset();
+        sourceWaveformPreviewToken = 0;
+    }
+    clearPlaybackCursor();
+    waveformGeneration.fetch_add (1, std::memory_order_release);
+    cacheGeneration.fetch_add (1, std::memory_order_release);
+}
+
 void Session::setSelectedModelId (const juce::String& id)
 {
     if (ModelCatalog::find (id) == nullptr)

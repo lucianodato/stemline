@@ -267,6 +267,8 @@ jobs:
           # ._* entries are AppleDouble metadata for extended attributes (for
           # example com.apple.provenance); they are not installed as files.
           echo "Payload entries: $(wc -l < build/pkg-payload-files.txt | tr -d ' ') (including AppleDouble metadata)"
+          grep -q 'Stemline.app/Contents/MacOS/Stemline' build/pkg-payload-files.txt
+          grep -q 'Stemline.app/Contents/Resources/AppIcon.icns' build/pkg-payload-files.txt
           grep -q 'runtime/licenses/Stemline-AGPL-3.0.txt' build/pkg-payload-files.txt
           grep -q 'runtime/licenses/Stemline-NOTICE.txt' build/pkg-payload-files.txt
           grep -q 'runtime/app/native/bin/stemline-mlx-native' build/pkg-payload-files.txt
@@ -280,12 +282,21 @@ jobs:
           # is executable and present in the published product archive.
           rm -rf build/pkg-expanded
           /usr/sbin/pkgutil --expand "$pkg" build/pkg-expanded
-          postinstall="build/pkg-expanded/Stemline-${VERSION}-component.pkg/Scripts/postinstall"
+          distribution="build/pkg-expanded/Distribution"
+          test -f "$distribution"
+          for choice in vst3 au standalone; do
+            grep -q "choice id=\"$choice\"" "$distribution"
+            grep -q "choice id=\"$choice\"[^>]*selected=\"true\"" "$distribution"
+          done
+          grep -q 'customize="always"' "$distribution"
+          postinstall="$(find build/pkg-expanded -path '*/Scripts/postinstall' -type f -perm -111 -print -quit)"
+          test -n "$postinstall"
           test -x "$postinstall"
           grep -q '/usr/bin/xattr -cr' "$postinstall"
           for installed in \
             "Library/Audio/Plug-Ins/Components/Stemline.component" \
             "Library/Audio/Plug-Ins/VST3/Stemline.vst3" \
+            "Applications/Stemline.app" \
             "Library/Application Support/Stemline/runtime"; do
             grep -Fq "$installed" "$postinstall"
           done

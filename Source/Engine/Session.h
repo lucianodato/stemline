@@ -145,6 +145,11 @@ public:
     void setClipInfo (const ClipInfo& info);
     ClipInfo getClipInfo() const;
 
+    /** Clears the loaded result, waveforms and status for a new desktop
+        document while keeping model choices and mixer defaults.
+    */
+    void clearResult();
+
     void setSelectedModelId (const juce::String& id);
     juce::String getSelectedModelId() const;
 

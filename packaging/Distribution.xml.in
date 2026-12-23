@@ -3,20 +3,26 @@
   Stemline installer distribution template.
 
   scripts/build_pkg.sh substitutes these tokens into a staging copy:
-    @VERSION@        project version, e.g. 0.3.0
-    @COMPONENT_ID@   component package identifier
-    @COMPONENT_PKG@  component package filename inside the package-path directory
-    @INSTALL_KB@     approximate installed size in kilobytes
+    @VERSION@          project version, e.g. 0.3.0
+    @RUNTIME_ID@       shared runtime component package identifier
+    @VST3_ID@          VST3 plug-in component package identifier
+    @AU_ID@            Audio Unit plug-in component package identifier
+    @STANDALONE_ID@    standalone desktop app component package identifier
+    @RUNTIME_PKG@      runtime component package filename
+    @VST3_PKG@         VST3 component package filename
+    @AU_PKG@           AU component package filename
+    @STANDALONE_PKG@   standalone app component package filename
+    @RUNTIME_KB@       runtime installed size in kilobytes
+    @VST3_KB@          VST3 installed size in kilobytes
+    @AU_KB@            AU installed size in kilobytes
+    @STANDALONE_KB@    standalone app installed size in kilobytes
 
-  The product installs ONLY to the system volume:
-    /Library/Audio/Plug-Ins/Components/Stemline.component
-    /Library/Audio/Plug-Ins/VST3/Stemline.vst3
-    /Library/Application Support/Stemline/runtime/
-  There are no installer choices or distribution scripts. The component
-  package carries one top-level postinstall (packaging/scripts/postinstall)
-  that clears Gatekeeper quarantine flags from the installed plug-ins and
-  runtime after the user approves the unsigned installer. Source/AppPaths.cpp
-  resolves the shared runtime itself.
+  The product installs to the system volume. The shared native runtime is
+  always installed; the VST3 plug-in, Audio Unit plug-in and standalone desktop
+  app are all selected by default and can each be deselected in Installer's
+  Customize view. The runtime component carries one top-level postinstall
+  (packaging/scripts/postinstall) that clears Gatekeeper quarantine flags from
+  every installed payload path after the user approves the unsigned installer.
 -->
 <installer-gui-script minSpecVersion="2">
     <title>Stemline @VERSION@</title>
@@ -24,8 +30,10 @@
 
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
 
-    <!-- Both bundles and the native MLX runtime are arm64-only. -->
-    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <!-- Every component and the native MLX runtime are arm64-only. The
+         customize view is always offered so AU, VST3 and Standalone can be
+         opted out independently; all three start selected. -->
+    <options customize="always" require-scripts="false" hostArchitectures="arm64"/>
 
     <!-- The prebuilt release installer is compiled on a macOS 15 runner against
          MLX 0.33.0's macosx_15_0_arm64 wheel (libmlx.dylib minos 15.0) with
@@ -44,16 +52,39 @@
     <conclusion file="conclusion.html"/>
 
     <choices-outline>
-        <line choice="default">
-            <line choice="@COMPONENT_ID@"/>
-        </line>
+        <line choice="runtime"/>
+        <line choice="vst3"/>
+        <line choice="au"/>
+        <line choice="standalone"/>
     </choices-outline>
-    <choice id="default"/>
-    <choice id="@COMPONENT_ID@" visible="false" title="Stemline @VERSION@"
-            description="Stemline ARA Audio Unit and VST3 plug-ins with the native Apple MLX runtime."
-            installKBytes="@INSTALL_KB@">
-        <pkg-ref id="@COMPONENT_ID@"/>
+
+    <!-- Required shared runtime: hidden and not user-toggleable. -->
+    <choice id="runtime" visible="false" title="Stemline native runtime"
+            description="Shared native Apple MLX runtime used by every Stemline component."
+            selected="true" enabled="false" installKBytes="@RUNTIME_KB@">
+        <pkg-ref id="@RUNTIME_ID@"/>
     </choice>
 
-    <pkg-ref id="@COMPONENT_ID@" version="@VERSION@" onConclusion="none">@COMPONENT_PKG@</pkg-ref>
+    <choice id="vst3" title="VST3 plug-in" selected="true" enabled="true"
+            description="Stemline ARA VST3 plug-in for REAPER 7.86 and other VST3 hosts. Installs to /Library/Audio/Plug-Ins/VST3/Stemline.vst3."
+            installKBytes="@VST3_KB@">
+        <pkg-ref id="@VST3_ID@"/>
+    </choice>
+
+    <choice id="au" title="Audio Unit plug-in" selected="true" enabled="true"
+            description="Stemline ARA Audio Unit component for compatible AU hosts. Installs to /Library/Audio/Plug-Ins/Components/Stemline.component."
+            installKBytes="@AU_KB@">
+        <pkg-ref id="@AU_ID@"/>
+    </choice>
+
+    <choice id="standalone" title="Standalone desktop app" selected="true" enabled="true"
+            description="Stemline desktop app for opening, separating, previewing and exporting audio files without a DAW. Installs to /Applications/Stemline.app."
+            installKBytes="@STANDALONE_KB@">
+        <pkg-ref id="@STANDALONE_ID@"/>
+    </choice>
+
+    <pkg-ref id="@RUNTIME_ID@" version="@VERSION@" onConclusion="none">@RUNTIME_PKG@</pkg-ref>
+    <pkg-ref id="@VST3_ID@" version="@VERSION@" onConclusion="none">@VST3_PKG@</pkg-ref>
+    <pkg-ref id="@AU_ID@" version="@VERSION@" onConclusion="none">@AU_PKG@</pkg-ref>
+    <pkg-ref id="@STANDALONE_ID@" version="@VERSION@" onConclusion="none">@STANDALONE_PKG@</pkg-ref>
 </installer-gui-script>
