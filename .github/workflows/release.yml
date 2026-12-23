@@ -263,7 +263,17 @@ jobs:
           set -euo pipefail
           pkg="dist/Stemline-${VERSION}-macOS-arm64.pkg"
           ( cd dist && shasum -a 256 -c "Stemline-${VERSION}-macOS-arm64.pkg.sha256" )
-          /usr/sbin/pkgutil --payload-files "$pkg" > build/pkg-payload-files.txt
+          # pkgutil --payload-files on a multi-component product archive only
+          # lists one component; expand it and read each component's BOM.
+          rm -rf build/pkg-expanded
+          /usr/sbin/pkgutil --expand "$pkg" build/pkg-expanded
+          : > build/pkg-payload-files.txt
+          for component in runtime vst3 au standalone; do
+            component_dir="build/pkg-expanded/Stemline-${VERSION}-${component}.pkg"
+            test -d "$component_dir"
+            test -f "$component_dir/Bom"
+            /usr/bin/lsbom "$component_dir/Bom" >> build/pkg-payload-files.txt
+          done
           # ._* entries are AppleDouble metadata for extended attributes (for
           # example com.apple.provenance); they are not installed as files.
           echo "Payload entries: $(wc -l < build/pkg-payload-files.txt | tr -d ' ') (including AppleDouble metadata)"
@@ -280,8 +290,6 @@ jobs:
           # Mac; its component postinstall clears Gatekeeper quarantine flags
           # from the plug-ins and runtime it just installed. Prove that script
           # is executable and present in the published product archive.
-          rm -rf build/pkg-expanded
-          /usr/sbin/pkgutil --expand "$pkg" build/pkg-expanded
           distribution="build/pkg-expanded/Distribution"
           test -f "$distribution"
           for choice in vst3 au standalone; do
