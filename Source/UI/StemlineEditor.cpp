@@ -4951,11 +4951,6 @@ struct EditorImpl
     void primaryAction()
     {
         const auto session = backend.getSession();
-        if (standaloneMode && ! session->getClipInfo().valid)
-        {
-            backend.requestOpenAudioFile();
-            return;
-        }
         const auto status = session->getStatus();
         if (status.isBusy())
         {
@@ -5013,6 +5008,11 @@ struct EditorImpl
                 owner.repaint();
                 return;
             }
+            if (standaloneMode && ! session->getClipInfo().valid)
+            {
+                backend.requestOpenAudioFile();
+                return;
+            }
 
             // Re-evaluate the target against the current scene at click time so
             // a just-changed pair/mix cannot start the wrong action from a
@@ -5063,6 +5063,11 @@ struct EditorImpl
                 return;
             }
             break;
+        }
+        if (standaloneMode && ! session->getClipInfo().valid)
+        {
+            backend.requestOpenAudioFile();
+            return;
         }
         backend.startSeparation();
         refresh();

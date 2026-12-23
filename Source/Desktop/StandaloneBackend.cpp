@@ -28,6 +28,22 @@ namespace
             return {};
         return std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (file));
     }
+
+    juce::uint64 packTransport (juce::int64 position, bool isPlaying) noexcept
+    {
+        return (static_cast<juce::uint64> (juce::jmax<juce::int64> (0, position)) << 1)
+               | (isPlaying ? 1u : 0u);
+    }
+
+    juce::int64 transportPosition (juce::uint64 state) noexcept
+    {
+        return static_cast<juce::int64> (state >> 1);
+    }
+
+    bool transportIsPlaying (juce::uint64 state) noexcept
+    {
+        return (state & 1u) != 0;
+    }
 }
 
 StandaloneBackend::StandaloneBackend()
@@ -40,6 +56,7 @@ StandaloneBackend::StandaloneBackend()
 
 StandaloneBackend::~StandaloneBackend()
 {
+    cancelPendingUpdate();
     stopPlayback();
     activeJob.reset();
     deviceManager.removeAudioCallback (this);
@@ -54,7 +71,10 @@ void StandaloneBackend::preparePlaybackDevice()
     if (auto* device = deviceManager.getCurrentAudioDevice())
     {
         if (device->getCurrentSampleRate() > 0.0)
-            renderSampleRate = device->getCurrentSampleRate();
+        {
+            renderSampleRate.store (device->getCurrentSampleRate(), std::memory_order_release);
+            deviceSampleRate.store (device->getCurrentSampleRate(), std::memory_order_release);
+        }
     }
     deviceManager.addAudioCallback (this);
 }
@@ -76,6 +96,16 @@ juce::String StandaloneBackend::getLoadedFileName() const
     return sourceFile.getFileName();
 }
 
+juce::String StandaloneBackend::getDeviceStatusMessage() const
+{
+    if (! deviceRateUnsupported.load (std::memory_order_acquire))
+        return {};
+    const auto requiredRate = renderSampleRate.load (std::memory_order_acquire);
+    return "The output device does not support "
+           + juce::String (requiredRate / 1000.0, 1)
+           + " kHz playback. Choose a compatible output device.";
+}
+
 bool StandaloneBackend::isSupportedAudioFile (const juce::File& file)
 {
     if (! file.existsAsFile() || file.isDirectory())
@@ -89,9 +119,6 @@ bool StandaloneBackend::isSupportedAudioFile (const juce::File& file)
 
 bool StandaloneBackend::openAudioFile (const juce::File& file, juce::String& error)
 {
-    stopPlayback();
-    activeJob.reset();
-
     auto reader = createReader (formatManager, file);
     if (reader == nullptr)
     {
@@ -114,13 +141,10 @@ bool StandaloneBackend::openAudioFile (const juce::File& file, juce::String& err
         return false;
     }
 
-    const auto sourceRate = reader->sampleRate > 0.0 ? reader->sampleRate : renderSampleRate;
+    const auto sourceRate = reader->sampleRate > 0.0 ? reader->sampleRate : renderSampleRate.load();
     const auto sourceFrames = reader->lengthInSamples;
     const auto sourceChannels = static_cast<int> (reader->numChannels);
 
-    auto document = std::make_shared<SourceDocument>();
-    document->originalSampleRate = sourceRate;
-    document->originalFrameCount = sourceFrames;
     juce::AudioBuffer<float> original (sourceChannels, static_cast<int> (sourceFrames));
     original.clear();
     if (! reader->read (&original, 0, original.getNumSamples(), 0, true, true))
@@ -129,7 +153,14 @@ bool StandaloneBackend::openAudioFile (const juce::File& file, juce::String& err
         return false;
     }
 
-    const auto targetRate = renderSampleRate > 0.0 ? renderSampleRate : sourceRate;
+    auto document = std::make_shared<SourceDocument>();
+    document->originalSampleRate = sourceRate;
+    document->originalFrameCount = sourceFrames;
+
+    const auto deviceRate = deviceSampleRate.load (std::memory_order_acquire);
+    const auto targetRate = deviceRate > 0.0
+                                ? deviceRate
+                                : (renderSampleRate.load() > 0.0 ? renderSampleRate.load() : sourceRate);
     const auto targetFrames = juce::jmax<juce::int64> (1, static_cast<juce::int64> (
         std::llround (static_cast<double> (sourceFrames) * targetRate / sourceRate)));
     if (std::abs (targetRate - sourceRate) < 0.01)
@@ -156,6 +187,15 @@ bool StandaloneBackend::openAudioFile (const juce::File& file, juce::String& err
         error = "That file is too long for the current renderer.";
         return false;
     }
+    document->sampleRate = targetRate;
+
+    auto overview = WaveformOverview::fromSourceReader (*reader);
+
+    // The new document is fully decoded; only now disturb the old one.
+    stopPlayback();
+    activeJob.reset();
+    renderSampleRate.store (targetRate, std::memory_order_release);
+    deviceRateUnsupported.store (false, std::memory_order_release);
 
     session->clearResult();
     ClipInfo info;
@@ -170,7 +210,7 @@ bool StandaloneBackend::openAudioFile (const juce::File& file, juce::String& err
     info.timeStretched = false;
     session->setClipInfo (info);
 
-    if (auto overview = WaveformOverview::fromSourceReader (*reader))
+    if (overview)
     {
         const auto token = ++sourceWaveformToken;
         session->beginSourceWaveformPreview (token);
@@ -182,8 +222,6 @@ bool StandaloneBackend::openAudioFile (const juce::File& file, juce::String& err
         sourceFile = file;
         sourceDocument = std::move (document);
     }
-    positionSamples.store (0, std::memory_order_release);
-    playing.store (false, std::memory_order_release);
     session->reportPlaybackCursor (0.0f, false);
     error.clear();
     return true;
@@ -332,10 +370,17 @@ bool StandaloneBackend::requestSeekToClipFraction (float requestedFraction,
     const auto fraction = juce::jlimit (0.0f, 1.0f, requestedFraction);
     appliedFraction = fraction;
     const auto newPosition = static_cast<juce::int64> (std::llround (static_cast<double> (fraction) * static_cast<double> (frames - 1)));
-    positionSamples.store (juce::jlimit<juce::int64> (0, frames - 1, newPosition), std::memory_order_release);
-    if (resumePlayback)
-        playing.store (true, std::memory_order_release);
-    session->reportPlaybackCursor (fraction, playing.load (std::memory_order_relaxed));
+    const auto clampedPosition = juce::jlimit<juce::int64> (0, frames - 1, newPosition);
+    juce::uint64 state = transportState.load (std::memory_order_acquire);
+    juce::uint64 desiredState = 0;
+    do
+    {
+        const bool nextPlaying = resumePlayback || transportIsPlaying (state);
+        desiredState = packTransport (clampedPosition, nextPlaying);
+    } while (! transportState.compare_exchange_weak (state, desiredState,
+                                                      std::memory_order_acq_rel,
+                                                      std::memory_order_acquire));
+    session->reportPlaybackCursor (fraction, transportIsPlaying (desiredState));
     return true;
 }
 
@@ -350,30 +395,49 @@ StandaloneBackend::PolledTransportCursor StandaloneBackend::pollTransportCursor(
     if (document == nullptr || document->audio.getNumSamples() <= 0)
         return result;
     const auto total = static_cast<juce::int64> (document->audio.getNumSamples());
-    const auto position = juce::jlimit<juce::int64> (0, total, positionSamples.load (std::memory_order_acquire));
+    const auto state = transportState.load (std::memory_order_acquire);
+    const auto position = juce::jlimit<juce::int64> (0, total, transportPosition (state));
     result.available = true;
     result.valid = true;
-    result.playing = playing.load (std::memory_order_relaxed);
+    result.playing = transportIsPlaying (state);
     result.clipFraction = static_cast<float> (static_cast<double> (position) / static_cast<double> (total));
     return result;
 }
 
+bool StandaloneBackend::isPlaying() const noexcept
+{
+    return transportIsPlaying (transportState.load (std::memory_order_acquire));
+}
+
 void StandaloneBackend::togglePlayback()
 {
-    if (! hasAudio())
+    std::shared_ptr<const SourceDocument> document;
+    {
+        const juce::ScopedLock guard (documentLock);
+        document = sourceDocument;
+    }
+    if (document == nullptr || document->audio.getNumSamples() <= 0)
         return;
-    const auto total = pollTransportCursor();
-    if (total.clipFraction >= 0.9999f)
-        positionSamples.store (0, std::memory_order_release);
-    const bool next = ! playing.load (std::memory_order_relaxed);
-    playing.store (next, std::memory_order_release);
-    session->reportPlaybackCursor (pollTransportCursor().clipFraction, next);
+    const auto total = static_cast<juce::int64> (document->audio.getNumSamples());
+    juce::uint64 state = transportState.load (std::memory_order_acquire);
+    juce::uint64 desiredState = 0;
+    do
+    {
+        auto position = transportPosition (state);
+        if (static_cast<double> (position) >= 0.9999 * static_cast<double> (total))
+            position = 0;
+        desiredState = packTransport (position, ! transportIsPlaying (state));
+    } while (! transportState.compare_exchange_weak (state, desiredState,
+                                                      std::memory_order_acq_rel,
+                                                      std::memory_order_acquire));
+    const auto fraction = static_cast<float> (static_cast<double> (transportPosition (desiredState))
+                                              / static_cast<double> (total));
+    session->reportPlaybackCursor (juce::jlimit (0.0f, 1.0f, fraction), transportIsPlaying (desiredState));
 }
 
 void StandaloneBackend::stopPlayback()
 {
-    playing.store (false, std::memory_order_release);
-    positionSamples.store (0, std::memory_order_release);
+    transportState.store (packTransport (0, false), std::memory_order_release);
     session->reportPlaybackCursor (0.0f, false);
 }
 
@@ -394,8 +458,82 @@ double StandaloneBackend::getPositionSeconds() const noexcept
 
 void StandaloneBackend::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
-    if (device != nullptr && device->getCurrentSampleRate() > 0.0)
-        renderSampleRate = device->getCurrentSampleRate();
+    if (device == nullptr)
+        return;
+    const auto rate = device->getCurrentSampleRate();
+    if (rate <= 0.0)
+        return;
+    deviceSampleRate.store (rate, std::memory_order_release);
+
+    double requiredRate = 0.0;
+    {
+        const juce::ScopedLock guard (documentLock);
+        if (sourceDocument != nullptr)
+            requiredRate = sourceDocument->sampleRate;
+    }
+    if (requiredRate <= 0.0)
+    {
+        renderSampleRate.store (rate, std::memory_order_release);
+        deviceRateUnsupported.store (false, std::memory_order_release);
+        return;
+    }
+    if (std::abs (rate - requiredRate) < 0.01)
+    {
+        deviceRateUnsupported.store (false, std::memory_order_release);
+        return;
+    }
+
+    // Playback buffers stay at the document's rate; never play them at the
+    // wrong speed. Stop and ask the device to reopen at that rate if it can.
+    transportState.store (packTransport (0, false), std::memory_order_release);
+    session->reportPlaybackCursor (0.0f, false);
+
+    if (device->getAvailableSampleRates().contains (requiredRate))
+    {
+        deviceRateUnsupported.store (false, std::memory_order_release);
+        if (! deviceReconfigurePending.exchange (true, std::memory_order_acq_rel))
+            triggerAsyncUpdate();
+    }
+    else
+    {
+        deviceRateUnsupported.store (true, std::memory_order_release);
+    }
+}
+
+void StandaloneBackend::reconfigurePlaybackDevice()
+{
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (device == nullptr)
+    {
+        deviceReconfigurePending.store (false, std::memory_order_release);
+        return;
+    }
+
+    double requiredRate = renderSampleRate.load (std::memory_order_acquire);
+    {
+        const juce::ScopedLock guard (documentLock);
+        if (sourceDocument != nullptr)
+            requiredRate = sourceDocument->sampleRate;
+    }
+    if (std::abs (device->getCurrentSampleRate() - requiredRate) < 0.01
+        || ! device->getAvailableSampleRates().contains (requiredRate))
+    {
+        if (! device->getAvailableSampleRates().contains (requiredRate))
+            deviceRateUnsupported.store (true, std::memory_order_release);
+        deviceReconfigurePending.store (false, std::memory_order_release);
+        return;
+    }
+
+    auto setup = deviceManager.getAudioDeviceSetup();
+    setup.sampleRate = requiredRate;
+    const auto error = deviceManager.setAudioDeviceSetup (setup, false);
+    deviceRateUnsupported.store (error.isNotEmpty()
+                                     || std::abs ((deviceManager.getCurrentAudioDevice() != nullptr
+                                                       ? deviceManager.getCurrentAudioDevice()->getCurrentSampleRate()
+                                                       : 0.0)
+                                                  - requiredRate) > 0.01,
+                                 std::memory_order_release);
+    deviceReconfigurePending.store (false, std::memory_order_release);
 }
 
 void StandaloneBackend::audioDeviceStopped() {}
@@ -418,17 +556,25 @@ void StandaloneBackend::audioDeviceIOCallbackWithContext (const float* const*, i
         const juce::ScopedLock guard (documentLock);
         document = sourceDocument;
     }
-    if (document == nullptr || ! playing.load (std::memory_order_acquire))
+    if (document == nullptr)
+        return;
+    const auto currentDeviceRate = deviceSampleRate.load (std::memory_order_acquire);
+    if (currentDeviceRate > 0.0 && std::abs (currentDeviceRate - document->sampleRate) > 0.01)
+        return;
+
+    const juce::uint64 startState = transportState.load (std::memory_order_acquire);
+    if (! transportIsPlaying (startState))
         return;
 
     const auto total = document->audio.getNumSamples();
-    auto position = positionSamples.load (std::memory_order_acquire);
+    const auto position = transportPosition (startState);
     if (position >= total)
     {
-        position = 0;
-        playing.store (false, std::memory_order_release);
-        positionSamples.store (0, std::memory_order_release);
-        session->reportPlaybackCursor (1.0f, false);
+        juce::uint64 expectedState = startState;
+        if (transportState.compare_exchange_strong (expectedState, packTransport (0, false),
+                                                    std::memory_order_acq_rel,
+                                                    std::memory_order_acquire))
+            session->reportPlaybackCursor (1.0f, false);
         return;
     }
 
@@ -471,18 +617,23 @@ void StandaloneBackend::audioDeviceIOCallbackWithContext (const float* const*, i
         }
     }
 
-    position += remaining;
-    if (position >= total)
+    const auto nextPosition = position + remaining;
+    const auto ended = nextPosition >= total;
+    juce::uint64 expectedState = startState;
+    if (! transportState.compare_exchange_strong (expectedState,
+                                                  packTransport (ended ? 0 : nextPosition, ! ended),
+                                                  std::memory_order_acq_rel,
+                                                  std::memory_order_acquire))
+        return; // A seek, stop or toggle superseded this block; keep its state.
+
+    if (ended)
     {
-        positionSamples.store (0, std::memory_order_release);
-        playing.store (false, std::memory_order_release);
         session->reportPlaybackCursor (1.0f, false);
     }
     else
     {
-        positionSamples.store (position, std::memory_order_release);
-        session->reportPlaybackCursor (static_cast<float> (static_cast<double> (position) / static_cast<double> (total)),
-                                       playing.load (std::memory_order_relaxed));
+        session->reportPlaybackCursor (static_cast<float> (static_cast<double> (nextPosition) / static_cast<double> (total)),
+                                       true);
     }
 }
 

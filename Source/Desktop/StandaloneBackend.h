@@ -4,6 +4,7 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_events/juce_events.h>
 
 #include <atomic>
 #include <functional>
@@ -22,7 +23,8 @@ class SeparationJob;
     the same engine code as the plug-in.
 */
 class StandaloneBackend final : public EditorBackend,
-                                private juce::AudioIODeviceCallback
+                                private juce::AudioIODeviceCallback,
+                                private juce::AsyncUpdater
 {
 public:
     using OpenFileHandler = std::function<void()>;
@@ -61,18 +63,20 @@ public:
     void setOpenFileHandler (OpenFileHandler handler) { openFileHandler = std::move (handler); }
     bool openAudioFile (const juce::File& file, juce::String& error);
     bool hasAudio() const noexcept;
-    bool isPlaying() const noexcept { return playing.load (std::memory_order_relaxed); }
+    bool isPlaying() const noexcept;
     void togglePlayback();
     void stopPlayback();
     double getPositionSeconds() const noexcept;
     double getDurationSeconds() const noexcept;
     juce::String getLoadedFileName() const;
+    juce::String getDeviceStatusMessage() const;
     static bool isSupportedAudioFile (const juce::File& file);
 
 private:
     struct SourceDocument
     {
         juce::AudioBuffer<float> audio;
+        double sampleRate = 48000.0;
         double originalSampleRate = 44100.0;
         juce::int64 originalFrameCount = 0;
     };
@@ -86,7 +90,9 @@ private:
                                            const juce::AudioIODeviceCallbackContext& context) override;
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override;
     void audioDeviceStopped() override;
+    void handleAsyncUpdate() override { reconfigurePlaybackDevice(); }
     void preparePlaybackDevice();
+    void reconfigurePlaybackDevice();
 
     std::shared_ptr<Session> session;
     std::unique_ptr<SeparationJob> activeJob;
@@ -97,11 +103,14 @@ private:
     juce::CriticalSection documentLock;
     std::shared_ptr<const SourceDocument> sourceDocument;
     juce::File sourceFile;
-    double renderSampleRate = 48000.0;
+    std::atomic<double> renderSampleRate { 48000.0 };
+    std::atomic<double> deviceSampleRate { 0.0 };
+    std::atomic<bool> deviceRateUnsupported { false };
+    std::atomic<bool> deviceReconfigurePending { false };
     juce::uint64 sourceWaveformToken = 0;
 
-    std::atomic<juce::int64> positionSamples { 0 };
-    std::atomic<bool> playing { false };
+    // Bit 0 is the playing flag; the remaining bits hold the sample position.
+    std::atomic<juce::uint64> transportState { 0 };
 
     OpenFileHandler openFileHandler;
 };

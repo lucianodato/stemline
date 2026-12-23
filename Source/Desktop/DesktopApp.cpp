@@ -63,19 +63,27 @@ namespace
         {
             status = text;
             statusIsError = isError;
-            repaint();
+            updateState();
         }
 
         void updateState()
         {
             const auto info = backend.getSession()->getClipInfo();
-            if (info.valid)
+            if (status.isNotEmpty())
+            {
+                fileLabel.setColour (juce::Label::textColourId, statusIsError ? juce::Colour (0xffe07872)
+                                                                               : juce::Colour (0xff68b79f));
+                fileLabel.setText (status, juce::dontSendNotification);
+            }
+            else if (info.valid)
             {
                 const auto loaded = backend.getLoadedFileName();
+                fileLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe2e5e9));
                 fileLabel.setText (loaded.isNotEmpty() ? loaded : info.name, juce::dontSendNotification);
             }
             else
             {
+                fileLabel.setColour (juce::Label::textColourId, juce::Colour (0xffe2e5e9));
                 fileLabel.setText ("Open or drop an audio file to begin", juce::dontSendNotification);
             }
             playButton.setEnabled (info.valid);
@@ -103,21 +111,6 @@ namespace
             g.fillAll (juce::Colour (0xff1b1e22));
             g.setColour (juce::Colour (0xff2a3037));
             g.fillRect (0, getHeight() - 1, getWidth(), 1);
-        }
-
-        void paintOverChildren (juce::Graphics& g) override
-        {
-            if (status.isNotEmpty())
-            {
-                const auto colour = statusIsError ? juce::Colour (0xffe07872) : juce::Colour (0xff68b79f);
-                g.setColour (juce::Colour (0xff23282d));
-                g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (6.0f, 4.0f), 4.0f);
-                g.setColour (colour.withAlpha (0.72f));
-                g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (6.5f, 4.5f), 4.0f, 1.0f);
-                g.setColour (juce::Colour (0xffe2e5e9));
-                g.setFont (juce::Font (juce::FontOptions ("Helvetica Neue", "Regular", 11.0f)));
-                g.drawFittedText (status, getLocalBounds().reduced (14, 4), juce::Justification::centred, 1, 0.85f);
-            }
         }
 
     private:
@@ -161,6 +154,7 @@ namespace
 
         void openAudioFile (const juce::File& file)
         {
+            transport.setStatus ({}, false);
             juce::String error;
             if (! backend.openAudioFile (file, error))
             {
@@ -241,6 +235,8 @@ namespace
         {
             if (chooser != nullptr)
                 return;
+            if (backend.getDeviceStatusMessage().isEmpty())
+                transport.setStatus ({}, false);
             auto initial = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
             if (! initial.isDirectory())
                 initial = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
@@ -265,6 +261,17 @@ namespace
 
         void timerCallback() override
         {
+            const auto deviceProblem = backend.getDeviceStatusMessage();
+            if (deviceProblem.isNotEmpty())
+            {
+                showingDeviceProblem = true;
+                transport.setStatus (deviceProblem, true);
+            }
+            else if (showingDeviceProblem)
+            {
+                showingDeviceProblem = false;
+                transport.setStatus ({}, false);
+            }
             transport.updateState();
         }
 
@@ -273,6 +280,7 @@ namespace
         TransportBar transport;
         std::unique_ptr<juce::FileChooser> chooser;
         bool dragOver = false;
+        bool showingDeviceProblem = false;
     };
 
     class MainWindow final : public juce::DocumentWindow
