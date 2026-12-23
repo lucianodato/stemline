@@ -82,7 +82,7 @@ observing its postinstall quarantine cleanup.
   macOS 15.0, unsigned package, ad-hoc bundles, AGPL/`NOTICE`/third-party
   notices included, no weights/models). This asset was later replaced by the
   repackaged build with the quarantine-cleanup postinstall described under
-  [Post-publication installer quarantine cleanup](#post-publication-installer-quarantine-cleanup-2026-12-22).
+  [Post-publication installer quarantine cleanup](#post-publication-installer-quarantine-cleanup-2026-12-23).
 - **Runner note:** at publication time, GitHub-hosted macOS jobs on every
   available label stayed queued for more than 15 minutes and were cancelled
   without a runner being assigned, while `ubuntu-latest` started normally.
@@ -98,7 +98,7 @@ observing its postinstall quarantine cleanup.
   that install, and downloading a model through the plug-in. Do not treat
   artifact validation as that host smoke test.
 
-## Post-publication installer quarantine cleanup (2026-12-22)
+## Post-publication installer quarantine cleanup (2026-12-23)
 
 The first v0.3.0 installer had no installer scripts. It was repackaged after
 publication so the Gatekeeper flow matches the one used by Noise Repellent:
