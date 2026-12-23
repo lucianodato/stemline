@@ -8,7 +8,7 @@ Stemline is a macOS ARA plug-in (Audio Unit and VST3) and a standalone desktop a
 
 *Stemline as a VST3 ARA effect in REAPER 7.86: an Ensemble 50/50 blend of HTDemucs 4 and SCNet Small on a 5-second synthetic clip, restored from cache. The blue marker is the parked edit position.*
 
-> **Status:** early-stage open-source prototype, version **0.3.0**, licensed **AGPLv3**. The VST3 route is tested in REAPER 7.86 on Apple Silicon. Release installers require **macOS 15 or newer** and are **unsigned and not notarized**; each user authorizes the installer on their own Mac.
+> **Status:** early-stage open-source prototype, version **0.4.0**, licensed **AGPLv3**. The VST3 route is tested in REAPER 7.86 on Apple Silicon. Release installers require **macOS 15 or newer** and are **unsigned and not notarized**; each user authorizes the installer on their own Mac.
 
 ## What it does
 
